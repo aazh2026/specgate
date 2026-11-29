@@ -46,6 +46,13 @@ that are still outstanding. This file is the list.
    gh release create v0.1.8 --title "v0.1.8" --generate-notes
    ```
 
+   **Do not bump the action pin in `.github/workflows/self-test.yml` before
+   this step.** The `published-action` job resolves
+   `aazh2026/specgate@v<tag>`, and a tag that does not exist yet fails the
+   job with "unable to find version" — a chicken-and-egg problem, because
+   the release has not been made. The pin must point at the last *published*
+   tag. Bump it one release later, after the tag exists.
+
 ## What publishes where
 
 | Workflow | Target | Needs |

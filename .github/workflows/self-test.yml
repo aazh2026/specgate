@@ -142,7 +142,11 @@ jobs:
       - uses: actions/checkout@v4
 
       - id: specgate
-        uses: aazh2026/specgate@v0.1.8
+        # The last *published* tag. This must not be bumped to the version
+        # being prepared, or the job fails to resolve the action before the
+        # release exists — a chicken-and-egg problem. Bump it one release
+        # after the tag goes out.
+        uses: aazh2026/specgate@v0.1.7
         with:
           min: 0
           spec: examples/invoice-export/SPEC.md
