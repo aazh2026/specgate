@@ -46,12 +46,12 @@ that are still outstanding. This file is the list.
    gh release create v0.1.8 --title "v0.1.8" --generate-notes
    ```
 
-   **Do not bump the action pin in `.github/workflows/self-test.yml` before
+   **Bump the action pin in `.github/workflows/self-test.yml` only after
    this step.** The `published-action` job resolves
-   `aazh2026/specgate@v<tag>`, and a tag that does not exist yet fails the
-   job with "unable to find version" — a chicken-and-egg problem, because
-   the release has not been made. The pin must point at the last *published*
-   tag. Bump it one release later, after the tag exists.
+   `aazh2026/specgate@v<tag>`, and a pin to a tag that does not exist yet
+   fails the job with "unable to find version" — a chicken-and-egg problem,
+   because the release has not been made. See "Point the action pin at the
+   new tag" below.
 
 ## What publishes where
 
@@ -76,9 +76,39 @@ green" and "the package works" are different claims:
 
 ```bash
 npm view specgate-cli versions
-npx --yes specgate-cli --version
+npx --yes specgate-cli@<version> --version
 ```
 
-Note that npm's publish lag means a release can take a minute or two to
-appear. The `--provenance` flag is used, so the tarball carries a signed
-attestation back to the workflow run.
+### npm publish lag is real and it is long
+
+Measured on v0.1.8:
+
+| what | when it became available |
+|---|---|
+| `npm publish` prints `+ specgate-cli@0.1.8` | immediately |
+| version metadata (`/specgate-cli/0.1.8`) answers 200 | ~3 minutes |
+| **the tarball** answers 200, so `npm install` works | **~20 minutes** |
+
+During that window `npm install specgate-cli@0.1.8` fails with
+`No matching version found`, and a second publish attempt is refused with
+`E409 Cannot publish over previously staged version`. Neither means anything
+is wrong.
+
+The `publish.yml` workflow now polls the tarball for about seven minutes and
+fails the job if it never appears, so a green publish job means the package
+is installable rather than merely accepted.
+
+The `--provenance` flag is used, so the tarball carries a signed attestation
+back to the workflow run.
+
+### Point the action pin at the new tag
+
+Once the release and tag exist, bump the pin in
+`.github/workflows/self-test.yml`:
+
+```yaml
+        uses: aazh2026/specgate@v0.1.8
+```
+
+It must be done *after* the tag exists — a pin to a tag that has not been
+created yet fails with "unable to find version".

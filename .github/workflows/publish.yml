@@ -39,6 +39,51 @@ jobs:
       # precedence over OIDC and make the publish ask for a one-time password
       # that CI cannot supply, so it is cleared explicitly.
       - name: Publish
+        id: publish
         run: npm publish --provenance --access public --registry https://registry.npmjs.org
         env:
           NODE_AUTH_TOKEN: ""
+
+      # `npm publish` can succeed while the version is not yet installable.
+      # npm accepts the upload, prints "+ name@version", and only then makes
+      # the release visible in stages: for v0.1.8 the version metadata
+      # answered 200 after about three minutes, but the tarball 404'd for
+      # about twenty, so `npm install specgate-cli@0.1.8` failed with
+      # "No matching version found" long after the job had gone green.
+      #
+      # Checking the version endpoint alone is therefore still a false green.
+      # This checks the tarball, which is what an install actually fetches.
+      - name: Verify the version is actually installable
+        run: |
+          set -euo pipefail
+          version="$(node -p "require('./package.json').version")"
+          meta="https://registry.npmjs.org/specgate-cli/${version}"
+          echo "Checking ${meta}"
+
+          tarball=""
+          for attempt in $(seq 1 40); do
+            meta_json="$(curl -sf "${meta}" 2>/dev/null || true)"
+            if [ -n "${meta_json}" ]; then
+              tarball="$(printf '%s' "${meta_json}" | node -e "
+                let s = '';
+                process.stdin.on('data', (d) => { s += d; });
+                process.stdin.on('end', () => {
+                  try { console.log(JSON.parse(s).dist.tarball || ''); } catch { console.log(''); }
+                });
+              ")"
+              if [ -n "${tarball}" ]; then
+                code="$(curl -s -o /dev/null -w '%{http_code}' "${tarball}")"
+                if [ "${code}" = "200" ]; then
+                  echo "specgate-cli@${version} is installable (attempt ${attempt}): ${tarball}"
+                  exit 0
+                fi
+                echo "attempt ${attempt}/40: metadata ok, tarball HTTP ${code}, waiting 10s"
+              fi
+            else
+              echo "attempt ${attempt}/40: metadata not published yet, waiting 10s"
+            fi
+            sleep 10
+          done
+
+          echo "::error title=npm publish not installable after ~7 minutes::npm accepted specgate-cli@${version} but the tarball still is not served, so 'npm install specgate-cli@${version}' will fail with 'No matching version found'. Check https://www.npmjs.com/package/specgate-cli and 'npm stage list specgate-cli' (approve any pending stage with 'npm stage approve <stage-id>'). The GitHub release tarball and the container image are installable meanwhile."
+          exit 1

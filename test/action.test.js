@@ -115,3 +115,64 @@ test('the action handles both report shapes', () => {
   assert.match(action, /r\.summary\?\.uncovered \?\? 0/);
   assert.match(action, /r\.summary\?\.defects\?\.error \?\? 0/);
 });
+
+// ---------------------------------------------------------------------------
+// The self-test's pin on the published action
+// ---------------------------------------------------------------------------
+
+/**
+ * Compare two `major.minor.patch` versions. Returns a negative number when
+ * `a` is older than `b`.
+ */
+function compareVersions(a, b) {
+  const pa = a.split('.').map(Number);
+  const pb = b.split('.').map(Number);
+  for (let i = 0; i < 3; i++) {
+    if (pa[i] !== pb[i]) return pa[i] - pb[i];
+  }
+  return 0;
+}
+
+test('the self-test pins a published action version, never a future one', () => {
+  const selfTest = fs.readFileSync(
+    path.join(repoRoot, '.github', 'workflows', 'self-test.yml'),
+    'utf8'
+  );
+  const pins = [...selfTest.matchAll(/uses:\s*aazh2026\/specgate@v(\d+\.\d+\.\d+)/g)].map(
+    (m) => m[1]
+  );
+  assert.ok(pins.length > 0, 'the self-test does not pin the action at all');
+
+  const pkg = JSON.parse(fs.readFileSync(path.join(repoRoot, 'package.json'), 'utf8'));
+  for (const pin of pins) {
+    // A pin ahead of the package version points at a tag that has not been
+    // created yet, and the job fails with "unable to find version" before
+    // anyone notices. That happened when v0.1.8 was pinned during its own
+    // release.
+    assert.ok(
+      compareVersions(pin, pkg.version) <= 0,
+      `the self-test pins v${pin} but package.json is ${pkg.version}: ` +
+        'a pin newer than the released version cannot resolve'
+    );
+  }
+});
+
+test('the self-test covers both modes', () => {
+  const selfTest = fs.readFileSync(
+    path.join(repoRoot, '.github', 'workflows', 'self-test.yml'),
+    'utf8'
+  );
+  assert.match(selfTest, /mode:\s*quality/, 'no job exercises quality mode');
+  assert.match(selfTest, /examples\/quality-spec/, 'quality mode is not run against the example');
+});
+
+test('the publish workflow verifies the package is installable', () => {
+  const publish = fs.readFileSync(
+    path.join(repoRoot, '.github', 'workflows', 'publish.yml'),
+    'utf8'
+  );
+  // `npm publish` exits 0 before the tarball is served, so the workflow has
+  // to check the registry itself.
+  assert.match(publish, /registry\.npmjs\.org\/specgate-cli/, 'no registry check after publish');
+  assert.match(publish, /tarball/, 'the check must look at the tarball, not just the version metadata');
+});
