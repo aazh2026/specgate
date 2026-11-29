@@ -1,5 +1,5 @@
 name: 'Requirement coverage'
-description: 'Check that your acceptance criteria are actually implemented. Like test coverage, but for requirements.'
+description: 'Check that your acceptance criteria are actually implemented, and that your spec is written well enough to act on.'
 author: 'aazh2026'
 
 branding:
@@ -7,16 +7,26 @@ branding:
   color: 'green'
 
 inputs:
+  mode:
+    description: >-
+      coverage: match each criterion against evidence in the codebase.
+      quality: score the spec itself against the EPIC framework. Does not read the code.
+    required: false
+    default: 'coverage'
   min:
-    description: 'Minimum coverage score required to pass. Set to 0 to disable the score gate.'
+    description: 'Minimum score required to pass. Set to 0 to disable the score gate.'
     required: false
     default: '0'
   fail-uncovered:
-    description: 'Fail the build if any acceptance criterion has no evidence.'
+    description: 'Fail the build if any acceptance criterion has no evidence. (coverage mode)'
     required: false
     default: 'false'
   fail-untested:
-    description: 'Fail the build if any acceptance criterion is implemented but untested.'
+    description: 'Fail the build if any acceptance criterion is implemented but untested. (coverage mode)'
+    required: false
+    default: 'false'
+  fail-error:
+    description: 'Fail the build if any error-severity spec-quality defect is found. (quality mode)'
     required: false
     default: 'false'
   spec:
@@ -30,14 +40,17 @@ inputs:
 
 outputs:
   score:
-    description: 'Requirement coverage score, 0-100.'
+    description: 'Score, 0-100. Requirement coverage in coverage mode, spec quality in quality mode.'
     value: ${{ steps.run.outputs.score }}
   total:
     description: 'Total number of acceptance criteria found.'
     value: ${{ steps.run.outputs.total }}
   uncovered:
-    description: 'Number of acceptance criteria with no evidence.'
+    description: 'Number of acceptance criteria with no evidence. (coverage mode)'
     value: ${{ steps.run.outputs.uncovered }}
+  errors:
+    description: 'Number of error-severity spec-quality defects. (quality mode)'
+    value: ${{ steps.run.outputs.errors }}
 
 runs:
   using: 'composite'
@@ -51,19 +64,30 @@ runs:
       id: run
       shell: bash
       env:
+        MODE: ${{ inputs.mode }}
         SPEC: ${{ inputs.spec }}
         MIN: ${{ inputs.min }}
         FAIL_UNCOVERED: ${{ inputs.fail-uncovered }}
         FAIL_UNTESTED: ${{ inputs.fail-untested }}
+        FAIL_ERROR: ${{ inputs.fail-error }}
         SARIF_OUT: ${{ inputs.sarif }}
       run: |
         set -euo pipefail
 
-        ARGS=()
+        case "${MODE}" in
+          coverage|quality) ;;
+          *)
+            echo "specgate: unknown mode '${MODE}' (use coverage or quality)" >&2
+            exit 2
+            ;;
+        esac
+
+        ARGS=(--mode "${MODE}")
         if [ -n "${SPEC}" ]; then ARGS+=(--spec "${SPEC}"); fi
         if [ -n "${MIN}" ] && [ "${MIN}" != "0" ]; then ARGS+=(--min "${MIN}"); fi
         if [ "${FAIL_UNCOVERED}" = "true" ]; then ARGS+=(--fail-uncovered); fi
         if [ "${FAIL_UNTESTED}" = "true" ]; then ARGS+=(--fail-untested); fi
+        if [ "${FAIL_ERROR}" = "true" ]; then ARGS+=(--fail-error); fi
         if [ -n "${SARIF_OUT}" ]; then ARGS+=(--sarif-out "${SARIF_OUT}"); fi
 
         # Write the JSON report so the outputs can be read.
@@ -72,12 +96,28 @@ runs:
 
         # Read with JSON.parse: `require` on an extension-less file would try to
         # parse it as JavaScript.
-        SCORE="$(node -e "console.log(JSON.parse(require('fs').readFileSync(process.argv[1],'utf8')).score)" "${JSON_OUT}")"
-        TOTAL="$(node -e "console.log(JSON.parse(require('fs').readFileSync(process.argv[1],'utf8')).summary.total)" "${JSON_OUT}")"
-        UNCOVERED="$(node -e "console.log(JSON.parse(require('fs').readFileSync(process.argv[1],'utf8')).summary.uncovered)" "${JSON_OUT}")"
+        #
+        # The two modes report different shapes, so each value is read with a
+        # fallback rather than assuming the other mode's field exists:
+        #   coverage: summary.uncovered
+        #   quality:  summary.defects.error
+        # A mode that does not have the field reports 0 for it, which is the
+        # honest answer — the count is not "zero problems", it is "not
+        # applicable to this mode".
+        read -r SCORE TOTAL UNCOVERED ERRORS <<EOF
+        $(node -e '
+          const r = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
+          const score = r.score ?? 0;
+          const total = r.summary?.total ?? 0;
+          const uncovered = r.summary?.uncovered ?? 0;
+          const errors = r.summary?.defects?.error ?? 0;
+          console.log([score, total, uncovered, errors].join(" "));
+        ' "${JSON_OUT}")
+        EOF
 
         {
           echo "score=${SCORE}"
           echo "total=${TOTAL}"
           echo "uncovered=${UNCOVERED}"
+          echo "errors=${ERRORS}"
         } >> "$GITHUB_OUTPUT"

@@ -15,6 +15,30 @@
 
 const ID_RE = /^\[?([A-Za-z]{1,5}[-_ ]?\d+(?:[._]\d+)*)\]?\s*(?:[:：\-–—]\s*)?(.*)$/;
 
+// Id prefixes that belong to planning artefacts, not to requirements.
+// "Task 1: build the exporter" is an implementation step; treating it as an
+// acceptance criterion would put it in the coverage denominator and in the
+// quality score, where it does not belong.
+//
+// This list is deliberately narrow. An unfamiliar prefix is assumed to be a
+// requirement id, because dropping a real requirement is worse than
+// mis-filing a planning step.
+const NON_REQUIREMENT_ID_PREFIXES = new Set([
+  'task', 'tasks', 'step', 'steps', 'phase', 'todo', 'item', 'items',
+  'part', 'chapter', 'section', 'appendix', 'figure', 'fig', 'table',
+  'note', 'notes', 'issue', 'bug', 'pr', 'commit', 'branch', 'release',
+]);
+
+/**
+ * Is this an id-shaped prefix that names a planning artefact rather than a
+ * requirement?
+ */
+function isNonRequirementId(raw) {
+  const prefix = String(raw).match(/^([A-Za-z]{1,5})/);
+  if (!prefix) return false;
+  return NON_REQUIREMENT_ID_PREFIXES.has(prefix[1].toLowerCase());
+}
+
 // Headings that turn a plain bullet list into acceptance criteria.
 const ACCEPTANCE_HEADING_RE =
   /^(acceptance\s+criteria|acceptance|ac|requirements?|user\s+stories?|criteria|验收标准|需求|用户故事)\b/i;
@@ -111,13 +135,34 @@ export function parseSpec(content, opts = {}) {
     const bullet = /^\s*(?:[-*+]|\d+[.)])\s+(\[[ xX]\]\s*)?(.*)$/.exec(line);
     if (!bullet) continue;
 
-    const body = (bullet[2] || '').trim();
+    // A criterion can wrap onto the next line — a continuation is an
+    // indented line that is not a new bullet and not a heading. Without
+    // this, "the response returns a file whose first line is …" on the
+    // second line would be silently dropped, and the requirement would lose
+    // the very clause that says what it produces.
+    let body = (bullet[2] || '').trim();
     if (!body) continue;
+
+    let lastLine = i;
+    while (lastLine + 1 < lines.length) {
+      const next = lines[lastLine + 1];
+      if (!next.trim()) break;
+      // A new bullet, heading, or fence ends the criterion.
+      if (/^\s*(?:[-*+]|\d+[.)])\s+/.test(next)) break;
+      if (/^\s*#{1,6}\s+/.test(next)) break;
+      if (/^\s*```/.test(next)) break;
+      // An unindented line is a new paragraph, not a continuation.
+      if (!/^\s{2,}\S/.test(next)) break;
+      body = `${body} ${next.trim()}`;
+      lastLine += 1;
+    }
 
     // Only treat bullets as criteria when we are inside an acceptance-criteria
     // section, OR when the bullet carries an explicit id like `AC-1:`.
     const explicit = ID_RE.exec(body);
-    const hasExplicitId = Boolean(explicit && explicit[1] && /\d/.test(explicit[1]));
+    const hasExplicitId = Boolean(
+      explicit && explicit[1] && /\d/.test(explicit[1]) && !isNonRequirementId(explicit[1])
+    );
     if (!acceptanceMode && !hasExplicitId) continue;
 
     autoCounter += 1;
@@ -142,6 +187,10 @@ export function parseSpec(content, opts = {}) {
       checked: Boolean(bullet[1]),
       source: hasExplicitId ? 'explicit' : 'inferred',
     });
+
+    // Skip the continuation lines we already consumed, so they are not
+    // re-examined as bullets of their own.
+    i = lastLine;
   }
 
   return { criteria, headings };

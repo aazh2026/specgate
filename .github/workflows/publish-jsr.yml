@@ -3,11 +3,27 @@ name: Publish to JSR
 # Publishes the package to JSR (jsr.io), a TypeScript-first registry that
 # needs NO separate account: publishing authenticates through GitHub's OIDC
 # token, so the only credential here is the workflow's own `id-token: write`
-# permission. The scope is created automatically from the GitHub repository.
+# permission.
 #
-# This is the one registry path that needs neither an npm account nor a
-# personal API token, so it works even while npmjs.org is blocked behind a
-# Cloudflare challenge.
+# The zero-token install path this provides matters because npmjs.org closed
+# unauthenticated account creation and www.npmjs.com sits behind a challenge,
+# so the npmjs.org package needs a human-created npm account.
+#
+# ONE-TIME SETUP, still outstanding:
+#
+#   The scope `@aazh2026` does not exist on jsr.io yet, and it cannot be
+#   created by this workflow. `deno publish` refuses with:
+#
+#     error: Following packages don't exist, follow the links and create them:
+#     - https://jsr.io/new?scope=aazh2026&package=specgate&from=cli
+#
+#   Create it once, by hand, at that URL. It takes a minute and needs a
+#   GitHub login, and after that every release publishes to JSR unattended.
+#
+#   Until that is done this workflow fails on every release. It is set to
+#   `continue-on-error` so a missing scope does not fail the release job
+#   alongside it — but the step still reports as failed, which is the honest
+#   signal. Flip that to `false` once the scope exists.
 
 on:
   workflow_dispatch:
@@ -31,5 +47,22 @@ jobs:
       - name: Verify the CLI still works before publishing
         run: node --test test/*.test.js
 
+      - name: Check whether the JSR scope exists yet
+        id: scope
+        run: |
+          # A 200 here means the scope exists and the publish below can
+          # succeed. A 404 means the one-time manual setup is still pending.
+          code="$(curl -s -o /dev/null -w '%{http_code}' "https://jsr.io/@aazh2026/specgate")"
+          echo "status=${code}" >> "$GITHUB_OUTPUT"
+          if [ "${code}" != "200" ]; then
+            echo "::notice::The JSR scope @aazh2026 does not exist yet. Create it once at https://jsr.io/new?scope=aazh2026&package=specgate&from=cli — then this workflow publishes unattended."
+          fi
+
       - name: Publish to JSR
+        if: steps.scope.outputs.status == '200'
         run: deno publish --allow-slow-types
+
+      - name: Report the pending one-time setup
+        if: steps.scope.outputs.status != '200'
+        run: |
+          echo "::warning title=JSR scope not created::Skipped the JSR publish. Create the scope once at https://jsr.io/new?scope=aazh2026&package=specgate&from=cli and the next release will publish automatically."

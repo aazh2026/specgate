@@ -14,6 +14,7 @@ import { collectCodeFiles, findSpecFiles } from './walk.js';
 import { readPathAliases } from './aliases.js';
 import { indexFiles, matchCriterion } from './matcher.js';
 import { computeScore } from './report.js';
+import { scoreSpec } from './quality/score.js';
 
 // Read the version from package.json so it can never drift from the published
 // package.
@@ -58,7 +59,67 @@ function specScope(file) {
  */
 export function runSpecgate(options) {
   const root = path.resolve(options.root || '.');
-  const specPaths = findSpecFiles(root, options.specFiles || []);
+  const { criteria: unique, specs } = discoverCriteria(root, options.specFiles || []);
+
+  const aliases = readPathAliases(root);
+  const codeFiles = collectCodeFiles(root, { scope: options.scope, aliases });
+  const indexed = indexFiles(codeFiles);
+
+  const results = unique.map((criterion) => {
+    const match = matchCriterion(criterion, indexed);
+    return { ...criterion, ...match };
+  });
+
+  return {
+    version: VERSION,
+    root,
+    specs,
+    criteria: results,
+    summary: computeScore(results),
+    stats: {
+      filesScanned: codeFiles.length,
+      testFiles: codeFiles.filter((f) => f.isTest).length,
+    },
+  };
+}
+
+/**
+ * Score the quality of the spec itself.
+ *
+ * This is the mode that does not look at the code at all: it asks whether
+ * the specification is written well enough that an agent can act on it
+ * without guessing. See `src/quality/` for the framework.
+ */
+export function runQuality(options) {
+  const root = path.resolve(options.root || '.');
+  // The raw set, not the deduplicated one: a duplicated id is a defect the
+  // quality engine has to be able to see and report.
+  const { criteria: raw, specs } = discoverRawCriteria(root, options.specFiles || []);
+
+  const result = scoreSpec(raw, specs, options);
+
+  return {
+    version: VERSION,
+    mode: 'quality',
+    root,
+    specs: specs.map(({ file, criteria, headings }) => ({ file, criteria, headings })),
+    criteria: result.criteria,
+    dimensions: result.dimensions,
+    documentFindings: result.documentFindings,
+    summary: result.summary,
+    context: result.context,
+  };
+}
+
+/**
+ * Find the spec files, parse them, and drop duplicate criteria.
+ *
+ * Shared by both modes so the coverage score and the quality score are
+ * always computed over exactly the same set of criteria. A tool that scored
+ * two different views of the same spec would be untrustworthy in both.
+ */
+function discoverCriteria(root, specFiles) {
+  const specPaths = findSpecFiles(root, specFiles);
 
   const criteria = [];
   const specs = [];
@@ -76,6 +137,8 @@ export function runSpecgate(options) {
       file: rel,
       criteria: parsed.criteria.length,
       headings: parsed.headings.length,
+      text: content,
+      headingList: parsed.headings || [],
     });
     for (const c of parsed.criteria) {
       criteria.push({ ...c, _spec: specIndex });
@@ -146,30 +209,50 @@ export function runSpecgate(options) {
 
   for (const c of unique) delete c._spec;
 
-  const aliases = readPathAliases(root);
-  const codeFiles = collectCodeFiles(root, { scope: options.scope, aliases });
-  const indexed = indexFiles(codeFiles);
+  return { criteria: unique, specs };
+}
 
-  const results = unique.map((criterion) => {
-    const match = matchCriterion(criterion, indexed);
-    return { ...criterion, ...match };
-  });
+/**
+ * The criteria exactly as they appear in the spec, before deduplication.
+ *
+ * The quality engine needs this: a duplicated requirement id is a defect
+ * worth reporting, and deduplicating first would hide it. The coverage
+ * engine wants the opposite — it scores each requirement once — so it uses
+ * the deduplicated set.
+ */
+function discoverRawCriteria(root, specFiles) {
+  const specPaths = findSpecFiles(root, specFiles);
+  const criteria = [];
+  const specs = [];
 
-  return {
-    version: VERSION,
-    root,
-    specs,
-    criteria: results,
-    summary: computeScore(results),
-    stats: {
-      filesScanned: codeFiles.length,
-      testFiles: codeFiles.filter((f) => f.isTest).length,
-    },
-  };
+  for (const specPath of specPaths) {
+    const content = fs.readFileSync(specPath, 'utf8');
+    const rel = path.relative(root, specPath).split(path.sep).join('/');
+    const parsed = /\.feature$/i.test(rel)
+      ? parseFeature(content, { file: rel })
+      : parseSpec(content, { file: rel });
+    specs.push({
+      file: rel,
+      criteria: parsed.criteria.length,
+      headings: parsed.headings.length,
+      text: content,
+      headingList: parsed.headings || [],
+    });
+    for (const c of parsed.criteria) criteria.push(c);
+  }
+
+  return { criteria, specs };
 }
 
 export { parseSpec } from './spec/parse.js';
 export { parseFeature } from './spec/gherkin.js';
 export { computeScore, renderText, renderJson, renderSarif } from './report.js';
 export { extractTags, keyTerms, matchCriterion } from './matcher.js';
+export {
+  renderQualityText,
+  renderQualityJson,
+  renderQualitySarif,
+} from './quality/report.js';
+export { DIMENSIONS, PRACTICES, CATEGORIES } from './quality/framework.js';
+export { scoreSpec, scoreCriterion } from './quality/score.js';
 export { STATUS_LABEL, STATUS_WEIGHT } from './status.js';
