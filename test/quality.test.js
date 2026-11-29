@@ -571,6 +571,134 @@ test('a criterion score does not depend on how many criteria the spec has', () =
 });
 
 // ---------------------------------------------------------------------------
+// Style bias — the tool must not punish a requirement for how it is written
+//
+// A whole class of bugs in this engine came from one mistake: matching a
+// fixed list of verb forms, which happened to be the active voice. A
+// requirement written in the passive voice — which ISO/IEC/IEEE 29148
+// actually recommends, because it puts the behaviour rather than the
+// implementer in the subject position — was reported as stating no outcome
+// and as having no modality.
+//
+// The score must not depend on the author's choice between active and
+// passive voice.
+// ---------------------------------------------------------------------------
+
+test('the active and passive voice of one requirement score the same', () => {
+  const active = quality(
+    [
+      '# S',
+      '',
+      '## Acceptance Criteria',
+      '',
+      '- [ ] AC-1: The system stores the invoice in the database',
+      '',
+    ].join('\n')
+  );
+  const passive = quality(
+    [
+      '# S',
+      '',
+      '## Acceptance Criteria',
+      '',
+      '- [ ] AC-1: The invoice is stored in the database',
+      '',
+    ].join('\n')
+  );
+  assert.equal(
+    active.criteria[0].score,
+    passive.criteria[0].score,
+    `active=${active.criteria[0].score} passive=${passive.criteria[0].score}`
+  );
+});
+
+test('a passive requirement is not reported as having no outcome', () => {
+  const r = quality(
+    [
+      '# S',
+      '',
+      '## Acceptance Criteria',
+      '',
+      '- [ ] AC-1: The rate limit state is stored in Redis with a 60 second TTL',
+      '',
+    ].join('\n')
+  );
+  const c = r.criteria[0];
+  assert.ok(!failures(c).has('verifiable.criteria'), 'passive voice was reported as stating no outcome');
+});
+
+test('a passive requirement is not reported as having no modality', () => {
+  const r = quality(
+    [
+      '# S',
+      '',
+      '## Acceptance Criteria',
+      '',
+      '- [ ] AC-1: The invoice is stored in the database',
+      '',
+    ].join('\n')
+  );
+  const c = r.criteria[0];
+  assert.ok(!failures(c).has('ambiguity.modality'), 'passive voice was reported as having no modality');
+});
+
+test('"should" is still flagged in the passive voice', () => {
+  const r = quality(
+    [
+      '# S',
+      '',
+      '## Acceptance Criteria',
+      '',
+      '- [ ] AC-1: The invoice should be stored in the database',
+      '',
+    ].join('\n')
+  );
+  assert.ok(failures(r.criteria[0]).has('ambiguity.modality'));
+});
+
+test('a passive failure path is recognised', () => {
+  const r = quality(
+    [
+      '# S',
+      '',
+      '## Acceptance Criteria',
+      '',
+      '- [ ] AC-1: The request is rejected when the token is invalid',
+      '',
+    ].join('\n')
+  );
+  assert.ok(!failures(r.criteria[0]).has('verifiable.negativeCase'));
+});
+
+test('a requirement that only names a thing is still reported as stating no outcome', () => {
+  const r = quality(
+    [
+      '# S',
+      '',
+      '## Acceptance Criteria',
+      '',
+      '- [ ] AC-1: Export',
+      '',
+    ].join('\n')
+  );
+  assert.ok(failures(r.criteria[0]).has('verifiable.criteria'));
+});
+
+test('a criterion with no modal at all is not flagged as having no modality', () => {
+  const r = quality(
+    [
+      '# S',
+      '',
+      '## Acceptance Criteria',
+      '',
+      '- [ ] AC-1: The system stores the invoice in the database',
+      '',
+    ].join('\n')
+  );
+  assert.ok(!failures(r.criteria[0]).has('ambiguity.modality'));
+});
+
+// ---------------------------------------------------------------------------
 // Parsing — a criterion that wraps onto the next line keeps its whole text
 // ---------------------------------------------------------------------------
 

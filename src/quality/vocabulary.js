@@ -18,11 +18,16 @@
  * normative and reads as optional, which is exactly the failure mode
  * practitioners reported in the EPIC paper ("our team writes must instead of
  * should, because the agent may treat should as optional").
+ *
+ * The passive forms matter: "must be stored" is normative just as much as
+ * "must store". A check that only looked for a modal *before* the verb
+ * would report ISO-style passive requirements as having no modality at all,
+ * which is the same style bias the outcome check had.
  */
 export const MODALITY = {
-  normative: /\b(?:shall|must|will|is required to|are required to|required)\b/i,
-  permissive: /\b(?:may|can|optionally|is allowed to|are allowed to)\b/i,
-  weak: /\b(?:should|prefer(?:ably)?|it would be (?:nice|good|best)|ideally|try to|attempt to)\b/i,
+  normative: /\b(?:shall|must|will|is\s+required\s+to|are\s+required\s+to|is\s+mandatory|are\s+mandatory|is\s+required|are\s+required|required)\b/i,
+  permissive: /\b(?:may|can|optionally|is\s+allowed\s+to|are\s+allowed\s+to|is\s+permitted\s+to|are\s+permitted\s+to)\b/i,
+  weak: /\b(?:should|prefer(?:ably)?|it\s+would\s+be\s+(?:nice|good|best)|ideally|try\s+to|attempt\s+to)\b/i,
 };
 
 /**
@@ -185,15 +190,24 @@ export const CLARIFICATION_MARKERS = [
 /**
  * Words that indicate a negative or failure path is being handled (P2.2).
  */
+/**
+ * Words that indicate a negative or failure path is being handled (P2.2).
+ *
+ * The passive forms count: "the request is rejected when the token is
+ * invalid" handles the failure path just as much as "the system rejects the
+ * request when the token is invalid". Only the active form used to match,
+ * which meant a requirement written in the passive was judged to say
+ * nothing about failure.
+ */
 export const FAILURE_MARKERS = [
-  /\b(?:if\s+[^.]{0,60}\bfails?\b|on\s+error|upon\s+error|error\s+case|when\s+[^.]{0,40}\bunavailable\b|when\s+[^.]{0,40}\bfails?\b|rejects?|refuses?|rolls?\s+back|times?\s+out|timeout|retry|retries|failure|invalid\s+input|missing|malformed|not\s+found|unauthorized|forbidden|conflict)\b/i,
+  /\b(?:if\s+[^.]{0,60}\bfails?\b|on\s+error|upon\s+error|error\s+case|when\s+[^.]{0,40}\bunavailable\b|when\s+[^.]{0,40}\bfails?\b|rejects?|is\s+rejected|are\s+rejected|refuses?|is\s+refused|rolls?\s+back|is\s+rolled\s+back|times?\s+out|is\s+timed\s+out|timeout|retry|retries|failure|invalid\s+input|is\s+invalid|missing|is\s+missing|malformed|not\s+found|is\s+not\s+found|unauthorized|forbidden|conflict|is\s+discarded|is\s+aborted)\b/i,
 ];
 
 /**
  * Boundary and edge-case vocabulary (E3.3).
  */
 export const BOUNDARY_MARKERS = [
-  /\b(?:empty|null|nil|zero|maximum|minimum|max|min|limit(?:ed)?|overflow|underflow|boundary|edge\s+case|at\s+least|at\s+most|no\s+more\s+than|exceed(?:s|ing)?|too\s+(?:large|small|many|long)|truncat(?:e|ed|ion)|largest|smallest|oldest|newest|first|last)\b/i,
+  /\b(?:empty|null|nil|zero|maximum|minimum|max|min|limit(?:ed)?|is\s+limited|are\s+limited|overflow|underflow|boundary|edge\s+case|at\s+least|at\s+most|no\s+more\s+than|exceed(?:s|ing)?|too\s+(?:large|small|many|long)|truncat(?:e|ed|ion)|largest|smallest|oldest|newest|first|last)\b/i,
 ];
 
 /**

@@ -92,11 +92,47 @@ function countObligations(text) {
   return obligations;
 }
 
-/** True when the text states an outcome rather than only naming a feature. */
+/**
+ * True when the text states an outcome rather than only naming a feature.
+ *
+ * Two earlier versions of this check were wrong, and both were wrong in the
+ * same way:
+ *
+ * 1. Matching a list of whole-word verbs only caught the active voice, so
+ *    "the invoice is stored in the database" — which is what
+ *    ISO/IEC/IEEE 29148 actually recommends, because it puts the behaviour
+ *    rather than the implementer in the subject position — was reported as
+ *    stating no outcome. A textbook-correct spec scored eight points lower
+ *    for its style.
+ *
+ * 2. Enlarging the verb list to cover the passive forms only moved the
+ *    problem. There is no end to the list: "limited", "cached", "generated",
+ *    "aggregated", "archived" … a tool that penalises a requirement for not
+ *    using one of forty remembered verbs is not measuring the requirement.
+ *
+ * So the check is structural instead. A requirement states an outcome when
+ * it contains a predicate — a verb or a passive participle — and that
+ * predicate is not the bare modal ("can", "should"). Anything with a real
+ * predicate is making a claim about behaviour.
+ *
+ * This cannot flag "Export runs as CSV" (no verb at all, which really is a
+ * weak requirement) but it does not flag "The invoice is stored in the
+ * database" either, which is not weak at all.
+ */
 function statesOutcome(text) {
-  const lower = String(text).toLowerCase();
+  const s = String(text);
+  // A modal on its own says nothing about behaviour.
+  if (/^\s*(?:can|may|should|could|will|must|shall)\b[^.;:]{0,40}$/i.test(s)) return false;
+
+  // Any participle ("stored", "generated", "aggregated") is a predicate.
+  if (/\b[a-z]{3,}ed\b/i.test(s)) return true;
+  // Any -ing form used as a predicate.
+  if (/\b(?:is|are|be|being|been|get|gets|getting|must\s+be|should\s+be|can\s+be|will\s+be|shall\s+be)\s+[a-z]{3,}ing\b/i.test(s)) return true;
+  // A verb from the known list, in any inflection.
+  const lower = s.toLowerCase();
   for (const verb of OUTCOME_VERBS) {
-    if (new RegExp(`\\b${verb}\\b`).test(lower)) return true;
+    const stem = verb.endsWith('e') ? verb.slice(0, -1) : verb;
+    if (new RegExp(`\\b${stem}(?:e?s|ed|ing)?\\b`).test(lower)) return true;
   }
   return false;
 }
@@ -254,13 +290,19 @@ export const CHECKS = {
           message: `Permissive modality "${permissive[0]}". If this is binding, state it as "must"; if it is not, move it out of the criteria.`,
         };
       }
-      if (!MODALITY.normative.test(c.text)) {
-        return {
-          pass: false,
-          message: 'No normative modality. State whether the requirement is binding.',
-        };
-      }
-      return { pass: true, message: 'Uses a normative modality.' };
+      // A criterion with no modal at all is not a defect. "The system stores
+      // the invoice" states its behaviour unambiguously; demanding a modal
+      // would penalise every requirement written as a plain statement of
+      // fact, which is a perfectly good way to write one.
+      //
+      // The check is about ambiguity in the obligation, not about the
+      // presence of a modal.
+      return {
+        pass: true,
+        message: MODALITY.normative.test(c.text)
+          ? 'Uses a normative modality.'
+          : 'States its behaviour without an ambiguous modality.',
+      };
     },
   },
 
