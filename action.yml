@@ -97,8 +97,13 @@ runs:
         # Read with JSON.parse: `require` on an extension-less file would try to
         # parse it as JavaScript.
         #
-        # The two modes report different shapes, so each output is read with a
-        # fallback rather than assuming the other mode's field exists.
+        # The two modes report different shapes, so each value is read with a
+        # fallback rather than assuming the other mode's field exists:
+        #   coverage: summary.uncovered
+        #   quality:  summary.defects.error
+        # A mode that does not have the field reports 0 for it, which is the
+        # honest answer — the count is not "zero problems", it is "not
+        # applicable to this mode".
         read -r SCORE TOTAL UNCOVERED ERRORS <<EOF
         $(node -e '
           const r = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
