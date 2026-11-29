@@ -1,0 +1,456 @@
+/**
+ * Tests for the spec-quality engine.
+ *
+ * The most important tests in this file are the ones about *stability*.
+ * The old coverage matcher produced a score that depended on how many words
+ * the author wrote, which made the whole tool untrustworthy. These tests
+ * exist to make sure that defect cannot come back.
+ */
+
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+import { runQuality } from '../src/index.js';
+import { scoreSpec, scoreCriterion, buildContext } from '../src/quality/score.js';
+import { CHECKS } from '../src/quality/checks.js';
+import { DIMENSIONS, PRACTICES, CATEGORIES } from '../src/quality/framework.js';
+import { renderQualityText, renderQualityJson, renderQualitySarif } from '../src/quality/report.js';
+
+/** Build a throwaway repo with one spec file. */
+function repo(spec, name = 'SPEC.md') {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'specgate-quality-'));
+  fs.writeFileSync(path.join(root, name), spec);
+  return root;
+}
+
+/** Run the engine over a spec string. */
+function quality(spec, name = 'SPEC.md') {
+  const root = repo(spec, name);
+  try {
+    return runQuality({ root, specFiles: [name] });
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+}
+
+/** The failed checks for one criterion, by check id. */
+function failures(criterion) {
+  const map = new Map();
+  for (const c of criterion.checks) {
+    if (!c.pass) map.set(c.check, c);
+  }
+  return map;
+}
+
+// ---------------------------------------------------------------------------
+// The framework data
+// ---------------------------------------------------------------------------
+
+test('framework defines ten dimensions across four categories', () => {
+  assert.equal(DIMENSIONS.length, 10);
+  assert.deepEqual(
+    [...new Set(DIMENSIONS.map((d) => d.category))].sort(),
+    ['C', 'E', 'I', 'P']
+  );
+  for (const d of DIMENSIONS) {
+    assert.ok(d.code, 'dimension has a code');
+    assert.ok(d.name, 'dimension has a name');
+    assert.ok(d.def, 'dimension has a definition');
+    assert.ok(d.weight > 0, 'dimension has a positive weight');
+  }
+});
+
+test('dimension weights sum to 1', () => {
+  const total = DIMENSIONS.reduce((s, d) => s + d.weight, 0);
+  assert.ok(Math.abs(total - 1) < 1e-9, `weights sum to ${total}, expected 1`);
+});
+
+test('framework defines 40 practices, each mapped to a real dimension', () => {
+  assert.equal(PRACTICES.length, 40);
+  const codes = new Set(DIMENSIONS.map((d) => d.code));
+  for (const p of PRACTICES) {
+    assert.ok(codes.has(p.dim), `practice ${p.id} points at unknown dimension ${p.dim}`);
+    assert.ok(p.name, `practice ${p.id} has a name`);
+  }
+});
+
+test('every practice id is unique', () => {
+  const ids = PRACTICES.map((p) => p.id);
+  assert.equal(new Set(ids).size, ids.length);
+});
+
+test('every check names a practice that exists', () => {
+  const practiceIds = new Set(PRACTICES.map((p) => p.id));
+  for (const [checkId, check] of Object.entries(CHECKS)) {
+    assert.ok(practiceIds.has(check.practice), `${checkId} names unknown practice ${check.practice}`);
+  }
+});
+
+test('categories are named for all four EPIC categories', () => {
+  assert.equal(CATEGORIES.E, 'Expressive');
+  assert.equal(CATEGORIES.P, 'Precise');
+  assert.equal(CATEGORIES.I, 'Interpretable');
+  assert.equal(CATEGORIES.C, 'Compartmentalized');
+});
+
+// ---------------------------------------------------------------------------
+// Stability — the defect that made the old matcher useless
+// ---------------------------------------------------------------------------
+
+test('adding harmless words does not change the score', () => {
+  const variants = [
+    '# Spec\n\n## Acceptance Criteria\n\n- [ ] AC-1: The admin must export invoices as PDF\n',
+    '# Spec\n\n## Acceptance Criteria\n\n- [ ] AC-1: The admin must export invoices as PDF file format\n',
+    '# Spec\n\n## Acceptance Criteria\n\n- [ ] AC-1: The admin must export invoices as PDF file format from the admin panel\n',
+    '# Spec\n\n## Acceptance Criteria\n\n- [ ] AC-1: The admin must export invoices as PDF file format from the admin panel on a slow network\n',
+  ];
+
+  const scores = variants.map((v) => quality(v).summary.score);
+  const spread = Math.max(...scores) - Math.min(...scores);
+  assert.ok(
+    spread <= 5,
+    `score drifted by ${spread} points across meaning-preserving rewrites: ${scores.join(', ')}`
+  );
+});
+
+test('a synonym does not change the score', () => {
+  const a = quality('# Spec\n\n## Acceptance Criteria\n\n- [ ] AC-1: The admin must export invoices as PDF\n').summary.score;
+  const b = quality('# Spec\n\n## Acceptance Criteria\n\n- [ ] AC-1: The admin must export invoices in PDF format\n').summary.score;
+  assert.ok(Math.abs(a - b) <= 5, `synonym changed score: ${a} vs ${b}`);
+});
+
+test('the same spec always produces the same score', () => {
+  const spec = '# Spec\n\n## Acceptance Criteria\n\n- [ ] AC-1: The admin must export invoices as PDF\n';
+  const runs = [quality(spec).summary.score, quality(spec).summary.score, quality(spec).summary.score];
+  assert.equal(runs[0], runs[1]);
+  assert.equal(runs[1], runs[2]);
+});
+
+test('the quality score does not depend on the codebase at all', () => {
+  const spec = '# Spec\n\n## Acceptance Criteria\n\n- [ ] AC-1: The admin must export invoices as PDF\n';
+  const bare = quality(spec).summary.score;
+
+  // Same spec, but now with source files that could have been "evidence".
+  const root = repo(spec);
+  fs.mkdirSync(path.join(root, 'src'), { recursive: true });
+  fs.writeFileSync(
+    path.join(root, 'src', 'export.js'),
+    '// AC-1: The admin must export invoices as PDF\nexport function f() { return "pdf"; }\n'
+  );
+  const withCode = runQuality({ root, specFiles: ['SPEC.md'] }).summary.score;
+
+  assert.equal(bare, withCode, 'adding code changed the quality score');
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
+// ---------------------------------------------------------------------------
+// Individual checks
+// ---------------------------------------------------------------------------
+
+test('flags a vague quality adjective', () => {
+  const r = quality('# Spec\n\n## Acceptance Criteria\n\n- [ ] AC-1: The system must be fast\n');
+  const f = failures(r.criteria[0]);
+  assert.ok(f.has('ambiguity.vagueTerm'));
+  assert.match(f.get('ambiguity.vagueTerm').message, /fast/);
+});
+
+test('does not flag a quantified requirement as vague', () => {
+  const r = quality('# Spec\n\n## Acceptance Criteria\n\n- [ ] AC-1: The system must respond within 200 ms\n');
+  assert.ok(!failures(r.criteria[0]).has('ambiguity.vagueTerm'));
+});
+
+test('flags "should" as weak modality and suggests "must"', () => {
+  const r = quality('# Spec\n\n## Acceptance Criteria\n\n- [ ] AC-1: The admin should be able to export invoices\n');
+  const f = failures(r.criteria[0]);
+  assert.ok(f.has('ambiguity.modality'));
+  assert.match(f.get('ambiguity.modality').message, /should/);
+});
+
+test('accepts "must" as normative modality', () => {
+  const r = quality('# Spec\n\n## Acceptance Criteria\n\n- [ ] AC-1: The admin must be able to export invoices\n');
+  assert.ok(!failures(r.criteria[0]).has('ambiguity.modality'));
+});
+
+test('flags a compound criterion', () => {
+  const r = quality('# Spec\n\n## Acceptance Criteria\n\n- [ ] AC-1: The admin must export invoices as PDF and email them to the account owner\n');
+  const f = failures(r.criteria[0]);
+  assert.ok(f.has('singular.compound'));
+  assert.match(f.get('singular.compound').message, /obligations/);
+});
+
+test('accepts a single-obligation criterion', () => {
+  const r = quality('# Spec\n\n## Acceptance Criteria\n\n- [ ] AC-1: The admin must export invoices as PDF\n');
+  assert.ok(!failures(r.criteria[0]).has('singular.compound'));
+});
+
+test('flags implementation detail leaking into a product requirement', () => {
+  const r = quality('# Spec\n\n## Acceptance Criteria\n\n- [ ] AC-1: The system must use Redis to cache invoice exports\n');
+  const f = failures(r.criteria[0]);
+  assert.ok(f.has('scope.implementation'));
+  assert.match(f.get('scope.implementation').message, /redis/i);
+});
+
+test('flags project-management content in a requirement', () => {
+  const r = quality('# Spec\n\n## Acceptance Criteria\n\n- [ ] AC-1: The admin must export invoices as PDF, assigned to Alice for sprint 3\n');
+  const f = failures(r.criteria[0]);
+  assert.ok(f.has('scope.projectConcern'));
+});
+
+test('flags a requirement with no stated outcome', () => {
+  const r = quality('# Spec\n\n## Acceptance Criteria\n\n- [ ] AC-1: The admin must be able to export invoices\n');
+  const f = failures(r.criteria[0]);
+  assert.ok(f.has('verifiable.criteria'));
+});
+
+test('accepts a requirement that states an outcome', () => {
+  const r = quality('# Spec\n\n## Acceptance Criteria\n\n- [ ] AC-1: The admin must export invoices, which returns a CSV file\n');
+  assert.ok(!failures(r.criteria[0]).has('verifiable.criteria'));
+});
+
+test('flags a missing failure path', () => {
+  const r = quality('# Spec\n\n## Acceptance Criteria\n\n- [ ] AC-1: The admin must export invoices as PDF\n');
+  assert.ok(failures(r.criteria[0]).has('verifiable.negativeCase'));
+});
+
+test('accepts a requirement that handles failure', () => {
+  const r = quality('# Spec\n\n## Acceptance Criteria\n\n- [ ] AC-1: The system must reject the export when the storage backend is unavailable\n');
+  assert.ok(!failures(r.criteria[0]).has('verifiable.negativeCase'));
+});
+
+test('flags a hedged requirement', () => {
+  const r = quality('# Spec\n\n## Acceptance Criteria\n\n- [ ] AC-1: The system must export invoices as PDF, etc.\n');
+  // The hedge check runs through `ambiguity.vagueTerm`'s sibling list; the
+  // important thing is that the hedge text is detected somewhere.
+  const all = r.criteria[0].checks.map((c) => c.message).join(' ');
+  assert.match(all, /etc/i);
+});
+
+test('flags a duplicate criterion id', () => {
+  const r = quality('# Spec\n\n## Acceptance Criteria\n\n- [ ] AC-1: The admin must export invoices as PDF\n- [ ] AC-1: The admin must import invoices from CSV\n');
+  const dupes = r.criteria.filter((c) => failures(c).has('conforming.uniqueId'));
+  assert.ok(dupes.length >= 1, 'a duplicated id was not flagged');
+});
+
+test('flags a missing scope section', () => {
+  const r = quality('# Spec\n\n## Acceptance Criteria\n\n- [ ] AC-1: The admin must export invoices as PDF\n');
+  assert.ok(failures(r.criteria[0]).has('ambiguity.scope'));
+});
+
+test('accepts a spec that declares scope', () => {
+  const r = quality('# Spec\n\n## Scope\n\nIn scope: PDF export.\n\n## Acceptance Criteria\n\n- [ ] AC-1: The admin must export invoices as PDF\n');
+  assert.ok(!failures(r.criteria[0]).has('ambiguity.scope'));
+});
+
+test('accepts a spec that declares assumptions', () => {
+  const r = quality('# Spec\n\n## Assumptions\n\nThe storage backend is available.\n\n## Acceptance Criteria\n\n- [ ] AC-1: The admin must export invoices as PDF\n');
+  assert.ok(!failures(r.criteria[0]).has('dependency.declared'));
+});
+
+// ---------------------------------------------------------------------------
+// Scoring shape
+// ---------------------------------------------------------------------------
+
+test('score is between 0 and 100', () => {
+  const r = quality('# Spec\n\n## Acceptance Criteria\n\n- [ ] AC-1: The admin must export invoices as PDF\n');
+  assert.ok(r.summary.score >= 0 && r.summary.score <= 100);
+});
+
+test('a well-written spec scores higher than a careless one', () => {
+  const careless = quality(
+    '# Spec\n\n## Acceptance Criteria\n\n- [ ] AC-1: The system should be fast and reliable, etc.\n'
+  );
+  const careful = quality(
+    [
+      '# Invoice Export — Specification',
+      '',
+      '## Scope',
+      '',
+      'In scope: CSV export of invoices for the account owner.',
+      '',
+      '## Assumptions',
+      '',
+      '- The storage backend is reachable.',
+      '',
+      '## Acceptance Criteria',
+      '',
+      '- [ ] AC-1: The admin must export invoices as CSV; the response returns a file with a header row.',
+      '- [ ] AC-2: The system must reject the export when the storage backend is unavailable.',
+      '',
+    ].join('\n')
+  );
+  assert.ok(
+    careful.summary.score > careless.summary.score,
+    `careful ${careful.summary.score} should beat careless ${careless.summary.score}`
+  );
+});
+
+test('every dimension is reported', () => {
+  const r = quality('# Spec\n\n## Acceptance Criteria\n\n- [ ] AC-1: The admin must export invoices as PDF\n');
+  assert.equal(r.dimensions.length, 10);
+  for (const d of r.dimensions) {
+    assert.ok(typeof d.score === 'number' || d.score === null);
+  }
+});
+
+test('dimensions with nothing to score are excluded from the average, not counted as zero', () => {
+  const r = quality('# Spec\n\n## Acceptance Criteria\n\n- [ ] AC-1: The admin must export invoices as PDF\n');
+  const scored = r.dimensions.filter((d) => d.score !== null);
+  assert.ok(scored.length > 0);
+  assert.ok(r.summary.dimensionsScored <= r.summary.dimensionsTotal);
+});
+
+test('defect counts match the check results', () => {
+  const r = quality('# Spec\n\n## Acceptance Criteria\n\n- [ ] AC-1: The admin must export invoices as PDF\n');
+  let errors = 0;
+  for (const c of r.criteria) {
+    for (const ch of c.checks) {
+      if (!ch.pass && ch.severity === 'error') errors += 1;
+    }
+  }
+  assert.equal(r.summary.defects.error, errors);
+});
+
+// ---------------------------------------------------------------------------
+// Reports
+// ---------------------------------------------------------------------------
+
+test('text report shows the score and the dimensions', () => {
+  const r = quality('# Spec\n\n## Acceptance Criteria\n\n- [ ] AC-1: The admin must export invoices as PDF\n');
+  const out = renderQualityText(r, { verbose: true });
+  assert.match(out, /Spec quality: \d+%/);
+  assert.match(out, /Unambiguous/);
+  assert.match(out, /Verifiable/);
+});
+
+test('json report is valid and carries the dimension scores', () => {
+  const r = quality('# Spec\n\n## Acceptance Criteria\n\n- [ ] AC-1: The admin must export invoices as PDF\n');
+  const parsed = JSON.parse(renderQualityJson(r));
+  assert.equal(parsed.mode, 'quality');
+  assert.equal(parsed.dimensions.length, 10);
+  assert.ok(typeof parsed.score === 'number');
+  assert.ok(Array.isArray(parsed.criteria[0].checks));
+});
+
+test('sarif report is valid 2.1.0', () => {
+  const r = quality('# Spec\n\n## Acceptance Criteria\n\n- [ ] AC-1: The admin must export invoices as PDF\n');
+  const parsed = JSON.parse(renderQualitySarif(r));
+  assert.equal(parsed.version, '2.1.0');
+  assert.ok(parsed.runs[0].results.length > 0);
+  assert.ok(parsed.runs[0].tool.driver.rules.length > 0);
+});
+
+test('sarif results carry the practice id', () => {
+  const r = quality('# Spec\n\n## Acceptance Criteria\n\n- [ ] AC-1: The admin must export invoices as PDF\n');
+  const parsed = JSON.parse(renderQualitySarif(r));
+  const withPractice = parsed.runs[0].results.find((x) => x.properties && x.properties.practice);
+  assert.ok(withPractice, 'no sarif result carried a practice id');
+  assert.match(withPractice.properties.practice, /^[EIPC]\d\.\d$/);
+});
+
+// ---------------------------------------------------------------------------
+// Parsing — a criterion that wraps onto the next line keeps its whole text
+// ---------------------------------------------------------------------------
+
+test('a criterion that wraps onto the next line keeps the continuation', async () => {
+  const { parseSpec } = await import('../src/index.js');
+  const spec = [
+    '# Spec',
+    '',
+    '## Acceptance Criteria',
+    '',
+    '- [ ] AC-1: The admin must export invoices as CSV; the response returns a file',
+    '      whose first line is the header row.',
+    '',
+  ].join('\n');
+  const parsed = parseSpec(spec, { file: 'SPEC.md' });
+  assert.equal(parsed.criteria.length, 1);
+  assert.match(parsed.criteria[0].text, /header row/);
+});
+
+test('a wrapped criterion still points at its bullet line', async () => {
+  const { parseSpec } = await import('../src/index.js');
+  const spec = [
+    '# Spec',
+    '',
+    '## Acceptance Criteria',
+    '',
+    '- [ ] AC-1: The admin must export invoices as CSV; the response returns a file',
+    '      whose first line is the header row.',
+    '',
+    '- [ ] AC-2: A second criterion on its own line.',
+    '',
+  ].join('\n');
+  const parsed = parseSpec(spec, { file: 'SPEC.md' });
+  assert.equal(parsed.criteria.length, 2);
+  assert.equal(parsed.criteria[0].line, 5);
+  assert.equal(parsed.criteria[1].line, 8);
+});
+
+test('a continuation line is not parsed as its own criterion', async () => {
+  const { parseSpec } = await import('../src/index.js');
+  const spec = [
+    '# Spec',
+    '',
+    '## Acceptance Criteria',
+    '',
+    '- [ ] AC-1: The admin must export invoices as CSV; the response returns a file',
+    '      whose first line is the header row.',
+    '',
+  ].join('\n');
+  const parsed = parseSpec(spec, { file: 'SPEC.md' });
+  assert.equal(parsed.criteria.length, 1);
+});
+
+test('the quality engine sees the whole wrapped criterion', () => {
+  const r = quality(
+    [
+      '# Spec',
+      '',
+      '## Acceptance Criteria',
+      '',
+      '- [ ] AC-1: The admin must export invoices as CSV; the response returns a file',
+      '      whose first line is the header row.',
+      '',
+    ].join('\n')
+  );
+  const c = r.criteria[0];
+  assert.match(c.text, /header row/);
+  // The outcome clause is present, so the "no stated outcome" check passes.
+  assert.ok(!failures(c).has('verifiable.criteria'));
+});
+
+// ---------------------------------------------------------------------------
+// The coverage mode still works
+// ---------------------------------------------------------------------------
+
+test('coverage mode is unaffected by the quality engine', async () => {
+  const { runSpecgate } = await import('../src/index.js');
+  const root = repo('# Spec\n\n## Acceptance Criteria\n\n- [ ] AC-1: The admin must export invoices as PDF\n');
+  try {
+    const r = runSpecgate({ root, specFiles: ['SPEC.md'] });
+    assert.ok(r.summary);
+    assert.equal(r.summary.total, 1);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('coverage and quality modes agree on the criterion set', async () => {
+  const { runSpecgate } = await import('../src/index.js');
+  const spec = '# Spec\n\n## Acceptance Criteria\n\n- [ ] AC-1: One\n- [ ] AC-2: Two\n- [ ] AC-3: Three\n';
+  const root = repo(spec);
+  try {
+    const cov = runSpecgate({ root, specFiles: ['SPEC.md'] });
+    const qua = runQuality({ root, specFiles: ['SPEC.md'] });
+    assert.equal(cov.criteria.length, qua.criteria.length);
+    assert.deepEqual(
+      cov.criteria.map((c) => c.id).sort(),
+      qua.criteria.map((c) => c.id).sort()
+    );
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});

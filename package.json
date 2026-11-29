@@ -1,7 +1,7 @@
 {
   "name": "specgate",
   "version": "0.1.7",
-  "description": "Requirement coverage for your codebase. Like test coverage, but for acceptance criteria. Deterministic, no LLM at runtime.",
+  "description": "Requirement coverage for your codebase, plus spec-quality scoring against the EPIC framework. Deterministic, no LLM at runtime.",
   "type": "module",
   "bin": {
     "specgate": "bin/specgate.js"
@@ -36,7 +36,12 @@
     "testing",
     "traceability",
     "ai-generated-code",
-    "code-review"
+    "code-review",
+    "spec-quality",
+    "epic",
+    "spec-driven-development",
+    "requirements-quality",
+    "iso-29148"
   ],
   "license": "MIT",
   "repository": {

@@ -111,8 +111,27 @@ export function parseSpec(content, opts = {}) {
     const bullet = /^\s*(?:[-*+]|\d+[.)])\s+(\[[ xX]\]\s*)?(.*)$/.exec(line);
     if (!bullet) continue;
 
-    const body = (bullet[2] || '').trim();
+    // A criterion can wrap onto the next line — a continuation is an
+    // indented line that is not a new bullet and not a heading. Without
+    // this, "the response returns a file whose first line is …" on the
+    // second line would be silently dropped, and the requirement would lose
+    // the very clause that says what it produces.
+    let body = (bullet[2] || '').trim();
     if (!body) continue;
+
+    let lastLine = i;
+    while (lastLine + 1 < lines.length) {
+      const next = lines[lastLine + 1];
+      if (!next.trim()) break;
+      // A new bullet, heading, or fence ends the criterion.
+      if (/^\s*(?:[-*+]|\d+[.)])\s+/.test(next)) break;
+      if (/^\s*#{1,6}\s+/.test(next)) break;
+      if (/^\s*```/.test(next)) break;
+      // An unindented line is a new paragraph, not a continuation.
+      if (!/^\s{2,}\S/.test(next)) break;
+      body = `${body} ${next.trim()}`;
+      lastLine += 1;
+    }
 
     // Only treat bullets as criteria when we are inside an acceptance-criteria
     // section, OR when the bullet carries an explicit id like `AC-1:`.
@@ -142,6 +161,10 @@ export function parseSpec(content, opts = {}) {
       checked: Boolean(bullet[1]),
       source: hasExplicitId ? 'explicit' : 'inferred',
     });
+
+    // Skip the continuation lines we already consumed, so they are not
+    // re-examined as bullets of their own.
+    i = lastLine;
   }
 
   return { criteria, headings };

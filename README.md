@@ -55,6 +55,20 @@ It tells you nothing about *which requirements exist*.
 | answers | "is this code exercised?" | "is this requirement met?" |
 | misses | a whole unimplemented feature | — |
 
+There is a second question, and with an agent on the other end it is the more
+important one: **is the spec itself written well enough to act on?** An agent
+cannot ask you what "the export should be fast" means. It decides, and it
+does not tell you it decided. `specgate --mode quality` scores the spec
+against the [EPIC framework](https://arxiv.org/abs/2610.07534) before that
+happens.
+
+| | coverage mode | quality mode |
+|---|---|---|
+| reads your code | yes | no |
+| asks | is this requirement implemented? | is this spec written well enough to act on? |
+| framework | evidence tiers | EPIC — 10 dimensions, 40 practices |
+| output | one score + gaps | one score per dimension + prioritised fixes |
+
 ## Install
 
 ```bash
@@ -148,15 +162,18 @@ specgate --format json                    # machine-readable output
 specgate --min 80                         # fail CI below 80% coverage
 specgate --fail-uncovered                 # fail if anything is uncovered
 specgate --sarif-out specgate.sarif       # upload to GitHub code scanning
+specgate --mode quality                   # score the spec itself, not the code
 ```
 
 | Flag | Meaning |
 |---|---|
 | `--spec <file>` | Spec file to read. Repeatable. |
+| `--mode <mode>` | `coverage` (default) or `quality` |
 | `--format <fmt>` | `text` (default), `json`, or `sarif` |
-| `--min <n>` | Exit 1 if the coverage score is below `n` |
+| `--min <n>` | Exit 1 if the score is below `n` |
 | `--fail-uncovered` | Exit 1 if any criterion has no evidence |
 | `--fail-untested` | Exit 1 if any criterion is implemented but untested |
+| `--fail-error` | Exit 1 if any error-severity quality defect is found |
 | `--json-out <file>` | Write the JSON report to a file |
 | `--sarif-out <file>` | Write a SARIF report for GitHub code scanning |
 | `--force` | With `init`: overwrite existing files |
@@ -222,6 +239,101 @@ score = 100 × (covered×1.0 + inferred×0.75 + untested×0.4 + uncovered×0.0) 
 
 `inferred` is discounted on purpose. A test named `resetPassword` might test
 something else entirely. Only an explicit tag is worth full credit.
+
+## Spec quality mode (`--mode quality`)
+
+Coverage answers *"is this requirement implemented?"* It cannot answer *"is
+this spec written well enough to act on?"* — and with an AI agent on the
+other end, that is the question that matters. An agent cannot ask you what
+"the export should be fast" means. It will decide for you.
+
+```bash
+specgate --mode quality
+```
+
+```
+  Spec quality: 56%  (7 criteria)
+
+  Dimension                                        Score
+  ------------------------------------------------------------
+  C2 Implementation-Planning Information           0% ░░░░░░░░░
+  P2 Complete                                     11% █░░░░░░░░░
+  E3 Verifiable                                   36% ████░░░░░░
+  I2 Consistent                                   50% █████░░░░░
+  P1 Dependency Control                           66% ███████░░░
+  E1 Unambiguous                                  72% ███████░░░
+  I3 Comprehensible                               80% ████████░░
+  E2 Singular                                     90% █████████░
+  I1 Conforming                                  100% ██████████
+  C1 Scope Discipline                            100% ██████████
+
+  Criterion                            Score  Issue
+  --------------------------------------------------------------------------------------------
+  AC-6                            58%  ✗ No stated outcome. Say what is true when this
+                                 The admin must be able to schedule a recurring monthly export
+  AC-3                            62%  ✗ No stated outcome. Say what is true when this
+                                 The system must send the exported file to the account owner's email
+
+  Fix first (most frequent practice failures):
+    ✗ E3.1  ×6  No stated outcome. Say what is true when this
+    ! E1.5  ×7  No scope section. Without one, "done" has no a
+    ! E3.3  ×6  No failure path. State what happens when the i
+```
+
+### The framework
+
+The dimensions and practices come from **EPIC**
+([arXiv:2610.07534](https://arxiv.org/abs/2610.07534)), which organises 40
+specification practices into ten quality dimensions and four categories. Seven
+dimensions are named in ISO/IEC/IEEE 29148:2018; three adapt the standard for
+spec-driven development.
+
+| Category | Dimensions |
+|---|---|
+| **Expressive** — say enough to be acted on | Unambiguous, Singular, Verifiable |
+| **Precise** — say exactly one thing, with its assumptions | Dependency Control, Complete |
+| **Interpretable** — say it in a shape everyone agrees on | Conforming, Consistent, Comprehensible |
+| **Compartmentalized** — separate what from how | Scope Discipline, Implementation-Planning Information |
+
+Every finding names the practice it comes from, so you can look up what
+"EPIC E3.1" actually asks for.
+
+### Why this mode exists
+
+It replaces a check that did not survive contact with reality. The coverage
+matcher scored a criterion by the fraction of its *key terms* that appeared
+in a source file. The denominator came from the wording, so **the score
+depended on how many words you wrote**:
+
+```
+OLD COVERAGE MATCHER (coverage % on one CSV implementation)
+   33%  terms=3   "…export invoices as PDF"
+   20%  terms=5   "…export invoices as PDF file format"
+   17%  terms=6   "…export invoices as PDF file format from the admin panel"
+
+NEW QUALITY ENGINE (spec quality %)
+   40%            "…export invoices as PDF"
+   41%            "…export invoices as PDF file format"
+   41%            "…export invoices as PDF file format from the admin panel"
+```
+
+Determinism was never the problem — the old matcher was perfectly
+deterministic. It just determined the wrong thing, confidently. The quality
+engine scores properties of the text (is there a quantifier? a failure path?
+a scope section?) that do not move when you reword.
+
+Two more things it does not do: it never reads your code, and it never
+invents a number for something it could not check. Practices that need a
+human are marked `manual` in the JSON output instead of silently passing.
+
+### Mode options
+
+| Flag | Effect |
+|---|---|
+| `--mode quality` | Score the spec instead of the coverage |
+| `--fail-error` | Exit 1 if any error-severity defect is found |
+| `--min <n>` | Exit 1 if the quality score is below `n` |
+| `--format sarif` | Emit findings for GitHub code scanning |
 
 ## Using it in CI
 
@@ -325,13 +437,27 @@ def test_export_respects_date_range():
 ## API
 
 ```js
-import { runSpecgate } from 'specgate';
+import { runSpecgate, runQuality } from 'specgate';
 
+// Coverage mode: match criteria against evidence in the codebase.
 const report = runSpecgate({ root: process.cwd(), specFiles: ['docs/SPEC.md'] });
 
 report.summary;          // { score, total, covered, inferred, untested, uncovered }
 report.criteria;         // [{ id, text, status, evidence: { tier, file, line } }]
 report.stats;            // { filesScanned, testFiles }
+
+// Quality mode: score the spec itself. Does not read the codebase.
+const quality = runQuality({ root: process.cwd(), specFiles: ['docs/SPEC.md'] });
+
+quality.summary;         // { score, total, defects: { error, warn, info }, ... }
+quality.dimensions;      // [{ code, name, tagline, def, weight, score, practices }]
+quality.criteria;        // [{ id, displayId, text, score, checks: [{ check, practice, severity, pass, message }] }]
+```
+
+The EPIC framework data is exported too, so a tool can build on it:
+
+```js
+import { DIMENSIONS, PRACTICES, CATEGORIES } from 'specgate';
 ```
 
 ## Limitations
@@ -351,6 +477,35 @@ Being honest about what this is:
   identifiers.
 - **It is not a test runner.** It does not know whether your tests pass. Pair it
   with your existing test suite.
+
+### Coverage mode, specifically
+
+Coverage mode's evidence tiers are lexical. It was built on the assumption
+that a criterion's distinctive words identify the code that implements it,
+and that assumption breaks down in ways the tool's own probes documented:
+
+- The match score depends on **how many words you wrote**, because the
+  denominator is the criterion's term count. Wording that adds no meaning can
+  drop the score.
+- A tagged marker is trusted without inspecting its context, so a stray
+  `AC-1` in a changelog reads as full coverage.
+- Tokenisation does not segment Chinese, so a Chinese criterion matches
+  nothing.
+
+The [`FINDINGS.md`](FINDINGS.md) file records the probes that demonstrate
+these, and `scripts/probes.mjs` reproduces them. **Quality mode was built
+because of them** — it scores the spec instead of guessing at the code.
+
+### Quality mode, specifically
+
+- **Some practices cannot be checked from text alone.** They are marked
+  `manual` in the JSON output rather than being silently counted as passing.
+- **The vocabulary is a judgement.** The list of vague terms in
+  `src/quality/vocabulary.js` is deliberately short: a word is only flagged
+  when it is *unambiguously* bad. A term that is sometimes fine is not a
+  defect, it is a decision, and flagging it would make the tool cry wolf.
+- **The dimension weights are a judgement too.** They are in
+  `src/quality/framework.js`, and the whole table is there to be argued with.
 
 ## Contributing
 
