@@ -44,6 +44,20 @@ export function renderQualityText(report, opts = {}) {
     lines.push('');
   }
 
+  // A criterion's score covers only the checks about that criterion.
+  // Document-level findings are reported once, against the spec.
+  const docDefects = report.documentFindings || [];
+  if (docDefects.length) {
+    lines.push('  Spec-level findings (affect the whole spec):');
+    for (const f of docDefects.slice(0, 8)) {
+      lines.push(`    ${SEVERITY_SYMBOL[f.severity]} ${f.check.padEnd(26)} ${f.message.slice(0, 46)}`);
+    }
+    if (docDefects.length > 8) {
+      lines.push(`    …and ${docDefects.length - 8} more`);
+    }
+    lines.push('');
+  }
+
   if (!criteria.length) {
     lines.push('  No acceptance criteria found.');
     lines.push('');
@@ -112,6 +126,21 @@ export function renderQualityText(report, opts = {}) {
     lines.push('  Fix first (most frequent practice failures):');
     for (const [practice, info] of rankedPractices.slice(0, 5)) {
       lines.push(`    ${SEVERITY_SYMBOL[info.severity]} ${practice}  ×${info.count}  ${info.message.slice(0, 46)}`);
+    }
+    lines.push('');
+  }
+
+  // Practices the tool could not check. Saying so is the whole point: a
+  // quality score that quietly omits part of the framework is the same
+  // failure mode as the coverage matcher reporting a number it did not
+  // actually measure.
+  const manual = dimensions
+    .flatMap((d) => d.practices || [])
+    .filter((p) => p.manual);
+  if (manual.length) {
+    lines.push('  Not checked by this tool (needs a human):');
+    for (const p of manual) {
+      lines.push(`    · ${p.id}  ${p.name}`);
     }
     lines.push('');
   }

@@ -53,7 +53,10 @@ export function buildContext(criteria, specs, options = {}) {
     duplicateIds.set(c.normalisedId, (duplicateIds.get(c.normalisedId) || 0) + 1);
   }
 
-  // Id style: the dominant shape of explicit ids in this spec.
+  // Id style: the shapes actually used by explicit ids in this spec. A spec
+  // is consistent when it uses one shape; it is inconsistent when it mixes
+  // several. Tracking the *set* (not just the dominant one) is what lets the
+  // check tell those two cases apart.
   const styles = new Map();
   for (const c of criteria) {
     if (c.source !== 'explicit') continue;
@@ -69,6 +72,7 @@ export function buildContext(criteria, specs, options = {}) {
       dominantIdStyle = style;
     }
   }
+  const idStyleConflict = styles.size > 1;
 
   // Terminology conflicts: the same id described with different wording.
   const terminologyConflicts = new Map();
@@ -94,10 +98,21 @@ export function buildContext(criteria, specs, options = {}) {
 
   const hasSection = (patterns) => sectionTitles.some((t) => patterns.some((re) => re.test(t)));
 
+  // Section order consistency: do the documents in this spec use the same
+  // sequence of headings? Only meaningful with two or more documents — a
+  // single document cannot disagree with itself.
+  let consistentSectionOrder = true;
+  if ((specs || []).length > 1) {
+    const orders = (specs || []).map((s) => (s.headingList || []).map((h) => h.title).join('|'));
+    consistentSectionOrder = orders.every((o) => o === orders[0]);
+  }
+
   return {
     criteriaCount,
     duplicateIds,
     idStyle: dominantIdStyle,
+    idStyleConflict,
+    idStyles: [...styles.keys()],
     terminologyConflicts,
     hasAcceptanceSection: hasSection([
       /acceptance\s+criteria/i, /\bac\b/i, /\bcriteria\b/i, /验收标准/, /用户故事/, /需求/,
@@ -114,21 +129,39 @@ export function buildContext(criteria, specs, options = {}) {
     hasDataModelSection: hasSection([/\bdata\s+model/i, /\bschema\b/i, /\bentities?\b/i, /数据模型/]),
     hasHeadings: headings.length > 0,
     multiDocument: (specs || []).length > 1,
+    consistentSectionOrder,
     hasExplicitIds: criteria.some((c) => c.source === 'explicit'),
     hasTemplateDeclaration: /\b(?:template|schema|format|convention)s?\b/i.test(allText),
     hasGapMarker: /\[?\s*(?:tbd|todo|to\s+be\s+decided|needs?\s+clarification|open\s+question)\s*\]?/i.test(allText),
-    hasQualityConstraint: /\b(?:performance|latency|throughput|availability|uptime|scalab|security|compliance|retention|rto|rpo)\b/i.test(allText),
+    hasQualityConstraint: /\b(?:performance|latency|throughput|availability|uptime|scalab|security|compliance|retention|rto|rpo)\b/i.test(allText)
+      // A quantified limit is a quality constraint whether or not it is
+      // labelled as one: "within 100 ms" says as much about performance as
+      // the word "performance" does.
+      || /\b\d+(?:\.\d+)?\s*(?:ms|s|m|h|%|kb|mb|gb|tb|req\/s|rps|qps)\b/i.test(allText)
+      || hasSection([/\bconstraint/i, /\bnon-?functional/i, /\bquality/i, /\bsla\b/i, /\bslo\b/i]),
     criteriaWithDependencyRefs: criteria.filter((c) =>
       /\b(?:depends?\s+on|requires?|given\s+that|provided\s+that|after)\b/i.test(c.text)
     ).length,
     allText,
+    // Does any document reference another by name or path?
+    hasCrossReferences:
+      (specs || []).length > 1 &&
+      (specs || []).some((s) =>
+        (specs || []).some(
+          (other) => other !== s && other.file && s.text && s.text.includes(other.file)
+        )
+      ),
   };
 }
 
 /**
  * Score one criterion.
  *
- * Returns the criterion's own score (0–100) plus every check result.
+ * The returned score reflects only the checks that are about *this
+ * criterion*. Document-level checks are reported alongside but excluded from
+ * the number: a missing scope section is not this requirement's fault, and
+ * charging it here would make the criterion score depend on how many
+ * criteria the spec has.
  */
 export function scoreCriterion(criterion, context) {
   const results = runChecks(criterion, context);
@@ -137,8 +170,9 @@ export function scoreCriterion(criterion, context) {
   // practice with no automated check would otherwise silently lower every
   // criterion for something the tool cannot see.
   const automated = results.filter((r) => !MANUAL_PRACTICES.includes(r.practice));
+  const scoped = automated.filter((r) => r.scope !== 'document');
 
-  const penalty = automated.reduce((sum, r) => {
+  const penalty = scoped.reduce((sum, r) => {
     if (r.pass) return sum;
     return sum + (SEVERITY_COST[r.severity] || 0);
   }, 0);
@@ -146,10 +180,16 @@ export function scoreCriterion(criterion, context) {
   // Normalise by the cost of failing *every* check of this criterion, so the
   // scale is "fraction of the possible defects actually present" rather than
   // an absolute number that depends on how many checks happen to exist.
-  const maxPenalty = automated.reduce((sum, r) => sum + (SEVERITY_COST[r.severity] || 0), 0);
+  const maxPenalty = scoped.reduce((sum, r) => sum + (SEVERITY_COST[r.severity] || 0), 0);
   const score = maxPenalty === 0 ? 100 : Math.round(((maxPenalty - penalty) / maxPenalty) * 100);
 
-  return { score, checks: results, automatedCount: automated.length };
+  return {
+    score,
+    checks: results,
+    automatedCount: automated.length,
+    criterionChecks: scoped.length,
+    documentChecks: automated.length - scoped.length,
+  };
 }
 
 /**
@@ -177,30 +217,68 @@ export function scoreSpec(criteria, specs, options = {}) {
     return { ...c, displayId, score: s.score, checks: s.checks };
   });
 
-  // Dimension scores: for each dimension, the mean criterion score over the
-  // checks that dimension owns.
+  // Dimension scores.
+  //
+  // A dimension's score blends two kinds of evidence:
+  //
+  //   - criterion-level checks: averaged across the criteria that have them
+  //   - document-level checks: scored once, because they are a property of
+  //     the whole spec
+  //
+  // Blending them by averaging both kinds together would let a dimension
+  // with many document-level checks drown out the per-criterion signal, and
+  // would make the score depend on how many criteria the spec has. So the
+  // two are weighted separately and then combined.
   const dimensions = DIMENSIONS.map((dim) => {
     const practices = PRACTICE_BY_ID ? [...PRACTICE_BY_ID.values()].filter((p) => p.dim === dim.code) : [];
     const practiceIds = new Set(practices.map((p) => p.id));
 
-    const perCriterion = scored.map((c) => {
-      const relevant = c.checks.filter((ch) => practiceIds.has(ch.practice));
-      if (relevant.length === 0) return null;
-      const penalty = relevant.reduce((sum, ch) => {
+    const relevantFor = (c) => c.checks.filter((ch) => practiceIds.has(ch.practice));
+
+    const scoreOf = (checks) => {
+      if (checks.length === 0) return null;
+      const penalty = checks.reduce((sum, ch) => {
         if (ch.pass) return sum;
         return sum + (SEVERITY_COST[ch.severity] || 0);
       }, 0);
-      const maxPenalty = relevant.reduce((sum, ch) => sum + (SEVERITY_COST[ch.severity] || 0), 0);
+      const maxPenalty = checks.reduce((sum, ch) => sum + (SEVERITY_COST[ch.severity] || 0), 0);
       return maxPenalty === 0 ? 100 : Math.round(((maxPenalty - penalty) / maxPenalty) * 100);
-    }).filter((v) => v !== null);
+    };
 
-    const score = perCriterion.length
-      ? Math.round(perCriterion.reduce((a, b) => a + b, 0) / perCriterion.length)
+    // Criterion-level: the mean over the criteria that carry them.
+    const criterionScores = scored
+      .map((c) => {
+        const relevant = relevantFor(c).filter((ch) => ch.scope !== 'document');
+        return relevant.length ? scoreOf(relevant) : null;
+      })
+      .filter((v) => v !== null);
+    const criterionScore = criterionScores.length
+      ? Math.round(criterionScores.reduce((a, b) => a + b, 0) / criterionScores.length)
       : null;
+
+    // Document-level: the same result on every criterion, so take it once.
+    const documentScore = scoreOf(
+      scored.length ? relevantFor(scored[0]).filter((ch) => ch.scope === 'document') : []
+    );
+
+    // Combine. Criterion-level evidence gets the larger share because it is
+    // the more specific signal; document-level evidence still counts, since
+    // a spec with no scope section really is less usable.
+    const criterionWeight = 0.65;
+    const documentWeight = 0.35;
+    const parts = [];
+    if (criterionScore !== null) parts.push({ score: criterionScore, weight: criterionWeight });
+    if (documentScore !== null) parts.push({ score: documentScore, weight: documentWeight });
+    const totalPartWeight = parts.reduce((s, p) => s + p.weight, 0);
+    const score = totalPartWeight === 0
+      ? null
+      : Math.round(parts.reduce((s, p) => s + p.score * p.weight, 0) / totalPartWeight);
 
     return {
       ...dim,
       score,
+      criterionScore,
+      documentScore,
       practices: practices.map((p) => ({
         ...p,
         manual: MANUAL_PRACTICES.includes(p.id),
@@ -219,20 +297,46 @@ export function scoreSpec(criteria, specs, options = {}) {
     : Math.round(scoredDimensions.reduce((s, d) => s + d.score * d.weight, 0) / totalWeight);
 
   // Defect counts by severity, for the summary.
+  //
+  // Criterion-level and document-level defects are counted separately: they
+  // mean different things. "This requirement has no stated outcome" is a
+  // problem with the requirement. "The spec has no scope section" is a
+  // problem with the spec, and charging it to every criterion would make
+  // the defect count scale with the number of criteria.
   const defects = { error: 0, warn: 0, info: 0 };
+  const documentDefects = { error: 0, warn: 0, info: 0 };
+  const documentFindings = new Map();
+
   for (const c of scored) {
     for (const ch of c.checks) {
-      if (!ch.pass) defects[ch.severity] = (defects[ch.severity] || 0) + 1;
+      if (ch.pass) continue;
+      if (ch.scope === 'document') {
+        documentDefects[ch.severity] = (documentDefects[ch.severity] || 0) + 1;
+        // The same document-level check produces the same result on every
+        // criterion, so it is recorded once.
+        if (!documentFindings.has(ch.check)) {
+          documentFindings.set(ch.check, {
+            check: ch.check,
+            practice: ch.practice,
+            severity: ch.severity,
+            message: ch.message,
+          });
+        }
+      } else {
+        defects[ch.severity] = (defects[ch.severity] || 0) + 1;
+      }
     }
   }
 
   return {
     criteria: scored,
     dimensions,
+    documentFindings: [...documentFindings.values()],
     summary: {
       score: overall,
       total: scored.length,
       defects,
+      documentDefects,
       dimensionsScored: scoredDimensions.length,
       dimensionsTotal: DIMENSIONS.length,
       topDimension: [...scoredDimensions].sort((a, b) => b.score - a.score)[0] || null,

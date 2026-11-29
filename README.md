@@ -252,32 +252,39 @@ specgate --mode quality
 ```
 
 ```
-  Spec quality: 56%  (7 criteria)
+  Spec quality: 68%  (7 criteria)
 
   Dimension                                        Score
   ------------------------------------------------------------
   C2 Implementation-Planning Information           0% ░░░░░░░░░
-  P2 Complete                                     11% █░░░░░░░░░
-  E3 Verifiable                                   36% ████░░░░░░
-  I2 Consistent                                   50% █████░░░░░
-  P1 Dependency Control                           66% ███████░░░
-  E1 Unambiguous                                  72% ███████░░░
-  I3 Comprehensible                               80% ████████░░
-  E2 Singular                                     90% █████████░
+  E3 Verifiable                                   40% ████░░░░░░
+  P2 Complete                                     44% ████░░░░░░
+  P1 Dependency Control                           56% ██████░░░
+  E1 Unambiguous                                  77% ████████░░
+  E2 Singular                                     95% █████████░
   I1 Conforming                                  100% ██████████
+  I2 Consistent                                  100% ██████████
+  I3 Comprehensible                              100% ██████████
   C1 Scope Discipline                            100% ██████████
+
+  Defects: 6 error, 24 warning, 11 info
+
+  Spec-level findings (affect the whole spec):
+    · dependency.traced          Dependencies are not connected to the requirements
+    ! complete.exception         No exceptional behaviour defined anywhere in the spec
 
   Criterion                            Score  Issue
   --------------------------------------------------------------------------------------------
-  AC-6                            58%  ✗ No stated outcome. Say what is true when this
+  AC-6                            64%  ✗ No stated outcome. Say what is true when this is done
                                  The admin must be able to schedule a recurring monthly export
-  AC-3                            62%  ✗ No stated outcome. Say what is true when this
-                                 The system must send the exported file to the account owner's email
 
   Fix first (most frequent practice failures):
-    ✗ E3.1  ×6  No stated outcome. Say what is true when this
-    ! E1.5  ×7  No scope section. Without one, "done" has no a
-    ! E3.3  ×6  No failure path. State what happens when the i
+    ✗ E3.1  ×5  No stated outcome. Say what is true when this
+    ! E3.3  ×5  No failure path. State what happens when the inputs are invalid
+
+  Not checked by this tool (needs a human):
+    · C2.2  Implementation Planning & Task Organization
+    · C2.4  Implementation Data Models & Evolution Planning
 ```
 
 ### The framework
@@ -498,14 +505,46 @@ because of them** — it scores the spec instead of guessing at the code.
 
 ### Quality mode, specifically
 
-- **Some practices cannot be checked from text alone.** They are marked
-  `manual` in the JSON output rather than being silently counted as passing.
+- **Some practices cannot be checked from text alone.** They are listed as
+  "Not checked by this tool" in the text report and marked `manual` in the
+  JSON output, rather than being silently counted as passing.
 - **The vocabulary is a judgement.** The list of vague terms in
   `src/quality/vocabulary.js` is deliberately short: a word is only flagged
   when it is *unambiguously* bad. A term that is sometimes fine is not a
   defect, it is a decision, and flagging it would make the tool cry wolf.
 - **The dimension weights are a judgement too.** They are in
   `src/quality/framework.js`, and the whole table is there to be argued with.
+- **The checks are heuristics, not a parser.** `singular.compound` decides
+  whether a criterion states one obligation or two by looking for a
+  coordinated verb; `comprehensible.context` decides whether a subject is
+  named by looking for a noun phrase before a modal. Both are stable under
+  rewording, which is what matters, but neither is a proof.
+
+### A note on how this mode was built
+
+The first version of the quality engine passed every test it had while
+failing most of its checks on every spec — a careful spec scored 60%, a
+careless one 29%, and both failed eighteen or more of the same checks. It
+reported a number; the number did not mean much.
+
+The bugs that caused it are worth naming, because they are the kind that a
+test suite written alongside the code will never catch:
+
+- Two checks had **inverted logic**: a spec using one id shape was flagged as
+  inconsistent, and a single-document spec was flagged as lacking navigation.
+- One check read a field that **was never computed**, so it always failed.
+- The semicolon that joins a requirement to its outcome — the form the
+  framework itself recommends — was counted as **two obligations**.
+- Planning artefacts ("Task 1: …") were parsed as **acceptance criteria**,
+  putting them in the denominator.
+- Document-level findings ("the spec has no scope section") were charged to
+  **every criterion**, so one missing section counted once per requirement.
+
+The tests that now exist for these are in `test/quality.test.js`: a
+well-written spec must beat a careless one by a wide margin, and a
+criterion's score must not move when the document around it changes. The
+"bad" spec used in those tests is the one from the coverage engine's own
+probes, so the two modes are held to the same standard.
 
 ## Contributing
 

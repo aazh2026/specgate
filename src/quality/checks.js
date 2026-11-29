@@ -60,6 +60,12 @@ function splitSentences(text) {
  * discriminator is whether the conjunction coordinates two *verbs* (two
  * things to do) or two *objects* (one thing to do, two ways to do it).
  *
+ * A semicolon is the other case. "The admin must export invoices; the
+ * response returns a CSV file" is one obligation with a stated outcome —
+ * which is the recommended way to write an acceptance criterion, and the
+ * whole point of the Verifiable dimension. Counting it as two obligations
+ * would penalise exactly the practice this tool is trying to encourage.
+ *
  * The heuristic: a coordinated verb follows the conjunction and is itself a
  * modal or a common action verb. That is not a proof, but it is a stable
  * signal — and stability is what matters here, because the score must not
@@ -70,9 +76,11 @@ function countObligations(text) {
   let obligations = 0;
 
   for (const s of sentences) {
-    // Explicit separators always split.
-    const explicit = splitClauses(s);
-    obligations += explicit.length;
+    // A semicolon joins a requirement to its outcome, not two obligations.
+    // Only a comma separates two obligations, and only a coordinated verb
+    // makes a conjunction into a second obligation.
+    const explicit = s.split(/,/).filter(Boolean).length;
+    obligations += explicit;
 
     // Coordinated verbs within a clause: "<modal> X and <verb> Y".
     const coordinated = s.match(
@@ -93,10 +101,29 @@ function statesOutcome(text) {
   return false;
 }
 
-/** True when the text names an actor or a system behaviour. */
+/**
+ * True when the text names an actor or a system behaviour.
+ *
+ * Enumerating every possible actor — user, admin, operator, reviewer,
+ * customer, service, job, … — is a losing game: the list will always be
+ * incomplete, and a missing actor produces a false "no subject" finding.
+ *
+ * So the rule is structural instead: a requirement normally states *who* does
+ * something before the modal verb ("The operator must …", "The system must
+ * …", "Users can …"). Any noun phrase in that position counts. That covers
+ * actors nobody thought of, and still misses a genuinely subject-less
+ * criterion like "Export runs as CSV".
+ */
 function namesSubject(text) {
+  const s = String(text).trim();
+  // A subject phrase before the first modal verb.
+  const subjectPhrase = /^(?:the\s+|an?\s+|each\s+|every\s+|all\s+)?[A-Za-z][A-Za-z-]{1,30}\s+(?:must|shall|will|should|can|may|cannot|is|are|has|have|does|do)\b/i;
+  if (subjectPhrase.test(s)) return true;
+  // A Gherkin-style scenario names its actor in the Given/When clause.
+  if (/\b(?:given|when)\b[^.]{0,60}\b(?:user|admin|operator|reviewer|customer|client|service|system|owner|guest|caller|request)\b/i.test(s)) return true;
+  // An explicit subject anywhere ("the admin panel", "the invoice").
   for (const re of BEHAVIOURAL_SUBJECTS) {
-    if (re.test(text)) return true;
+    if (re.test(s)) return true;
   }
   return false;
 }
@@ -321,15 +348,29 @@ export const CHECKS = {
     practice: 'E2.5',
     severity: 'warn',
     run(c) {
-      const isSecurity = SECURITY_MARKERS.some((re) => re.test(c.text));
-      if (!isSecurity) return { pass: true, message: 'Not a security/privacy criterion.' };
-      const n = countObligations(c.text);
-      return n <= 1
-        ? { pass: true, message: 'One security property.' }
-        : {
-            pass: false,
-            message: 'States several security/privacy properties together. Split them: each needs its own check.',
-          };
+      // The point of this check is that *several* security properties are
+      // bundled into one line — not that the criterion mentions security at
+      // all. A criterion that revokes a session mentions "session" and says
+      // one thing about it; that is not a defect.
+      //
+      // So: count distinct security properties, not security keywords.
+      const properties = [];
+      if (/\b(?:hash(?:ed|ing)?|encrypt(?:ed|ion)?|decrypt|redact(?:ed|ion)?|anonymi[sz]ed|mask(?:ed|ing)?|pseudonymi[sz]ed)\b/i.test(c.text)) properties.push('data handling');
+      if (/\b(?:auth(?:oriz(?:e|ation)|enticat(?:e|ion))?|login|sign-?in|logout|sign-?out|password|credential)\b/i.test(c.text)) properties.push('authentication');
+      if (/\b(?:permission|role|access\s+control|privilege|owner|admin(?:istrator)?|tenant)\b/i.test(c.text)) properties.push('authorisation');
+      if (/\b(?:pii|personal\s+data|sensitive\s+data|gdpr|hipaa|compliance|retention)\b/i.test(c.text)) properties.push('privacy');
+      if (/\b(?:audit\s+log|audit\s+trail|log(?:ging)?\s+of\s+(?:access|changes)|immutable)\b/i.test(c.text)) properties.push('auditability');
+      if (/\b(?:token|secret|api\s+key|private\s+key)\b/i.test(c.text)) properties.push('credential handling');
+      if (/\b(?:session|cookie|csrf|xss|injection)\b/i.test(c.text)) properties.push('session safety');
+
+      // Only bundling is a defect.
+      if (properties.length <= 1) {
+        return { pass: true, message: 'One security property.' };
+      }
+      return {
+        pass: false,
+        message: `Bundles ${properties.length} security properties (${properties.join(', ')}). Split them: each needs its own check.`,
+      };
     },
   },
 
@@ -597,11 +638,19 @@ export const CHECKS = {
     practice: 'I2.2',
     severity: 'warn',
     run(c, ctx) {
-      const style = ctx.idStyle;
-      if (!style) return { pass: true, message: 'No id style conflict detected.' };
+      // A spec that uses one id shape is consistent. Only mixing shapes is
+      // a defect — and mixing is what `idStyleConflict` records.
+      if (!ctx.idStyleConflict) {
+        return {
+          pass: true,
+          message: ctx.idStyle
+            ? `Uses one id shape throughout (${ctx.idStyle}).`
+            : 'No explicit ids to compare.',
+        };
+      }
       return {
         pass: false,
-        message: `Id style "${style}" differs from the rest of the spec.`,
+        message: `Mixed id shapes: ${ctx.idStyles.join(', ')}. Use one shape throughout.`,
       };
     },
   },
@@ -642,9 +691,18 @@ export const CHECKS = {
     practice: 'I3.2',
     severity: 'info',
     run(c, ctx) {
-      return ctx.multiDocument
-        ? { pass: true, message: 'Multiple documents; cross-references checked.' }
-        : { pass: false, message: 'Single document; no cross-document navigation needed.' };
+      // Navigation is only a requirement when there is more than one
+      // document to navigate between. A single-document spec cannot fail
+      // this check.
+      if (!ctx.multiDocument) {
+        return { pass: true, message: 'Single document; no cross-document navigation needed.' };
+      }
+      return ctx.hasCrossReferences
+        ? { pass: true, message: 'Documents cross-reference each other.' }
+        : {
+            pass: false,
+            message: 'Multiple documents with no cross-references. A reader cannot tell how they relate.',
+          };
     },
   },
 
@@ -744,6 +802,44 @@ export const CHECKS = {
   },
 };
 
+/**
+ * The checks that read the document rather than the criterion.
+ *
+ * A document-level check ("does the spec have a scope section?") is a
+ * property of the whole spec, not of any one requirement. Scoring it per
+ * criterion would charge every requirement for the same missing section,
+ * which both distorts the criterion score and makes the number depend on
+ * how many criteria the spec happens to have.
+ *
+ * These checks still count — they are what the I1/I2/I3/P1/P2/C2 dimensions
+ * are made of — but they are scored once, at the document level.
+ */
+export const DOCUMENT_LEVEL_CHECKS = new Set([
+  'ambiguity.scope',
+  'dependency.declared',
+  'dependency.constraint',
+  'dependency.traced',
+  'complete.coverage',
+  'complete.exception',
+  'complete.quality',
+  'complete.delivery',
+  'complete.gapMarker',
+  'conforming.structure',
+  'conforming.uniqueId',
+  'conforming.declared',
+  'consistent.terminology',
+  'consistent.notation',
+  'consistent.alignment',
+  'consistent.structure',
+  'comprehensible.headings',
+  'comprehensible.navigation',
+  'scope.traceable',
+  'planning.foundations',
+  'planning.tasks',
+  'planning.traceability',
+  'planning.dataModel',
+]);
+
 /** Run every check against one criterion. */
 export function runChecks(criterion, context) {
   const results = [];
@@ -760,6 +856,7 @@ export function runChecks(criterion, context) {
       check: id,
       practice: check.practice,
       severity: check.severity,
+      scope: DOCUMENT_LEVEL_CHECKS.has(id) ? 'document' : 'criterion',
       pass: outcome.pass,
       message: outcome.message,
     });

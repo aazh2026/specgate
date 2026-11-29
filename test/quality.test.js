@@ -351,6 +351,226 @@ test('sarif results carry the practice id', () => {
 });
 
 // ---------------------------------------------------------------------------
+// Discrimination — the tool must tell a good spec from a bad one
+//
+// These tests exist because the first version of this engine passed every
+// test it had while failing most of its checks on every spec. It reported a
+// number; the number did not mean anything.
+// ---------------------------------------------------------------------------
+
+/** A spec written the way the framework asks for. */
+const WELL_WRITTEN = [
+  '# Export — Specification',
+  '',
+  '## Scope',
+  '',
+  'In scope: session revocation. Out of scope: session creation.',
+  '',
+  '## Assumptions',
+  '',
+  '- The session store is reachable.',
+  '',
+  '## Constraints',
+  '',
+  '- Revocation must complete within 100 ms.',
+  '',
+  '## Plan',
+  '',
+  'Implemented as a single service method.',
+  '',
+  '## Tasks',
+  '',
+  '- [ ] Task 1: implement the revoke method',
+  '',
+  '## Data Model',
+  '',
+  'Sessions table: id, user_id, revoked_at.',
+  '',
+  '## Acceptance Criteria',
+  '',
+  '- [ ] AC-1: The operator must revoke a session; the response returns 204 within 100 ms',
+  '- [ ] AC-2: The system must reject the request when the token is invalid; the response returns 401 within 50 ms',
+  '',
+].join('\n');
+
+/** A spec written the way the framework complains about. */
+const CARELESSLY_WRITTEN = [
+  '# Export',
+  '',
+  '## Acceptance Criteria',
+  '',
+  '- [ ] AC-1: The system should be fast and reliable, etc. The operator can revoke a session using Redis.',
+  '- [ ] AC-2: It works properly and is user-friendly.',
+  '',
+].join('\n');
+
+test('a well-written spec scores clearly higher than a careless one', () => {
+  const good = quality(WELL_WRITTEN).summary.score;
+  const bad = quality(CARELESSLY_WRITTEN).summary.score;
+  assert.ok(
+    good > bad + 20,
+    `expected the good spec to win by a wide margin, got ${good} vs ${bad}`
+  );
+});
+
+test('the good spec reaches a respectable score', () => {
+  const r = quality(WELL_WRITTEN);
+  assert.ok(
+    r.summary.score >= 70,
+    `a spec written to the framework should score at least 70, got ${r.summary.score}`
+  );
+});
+
+test('the criteria-level dimensions discriminate between good and careless specs', () => {
+  const good = quality(WELL_WRITTEN);
+  const bad = quality(CARELESSLY_WRITTEN);
+  const badByCode = new Map(bad.dimensions.map((d) => [d.code, d]));
+
+  // Not every dimension has to discriminate: Conforming measures whether a
+  // spec follows a template, and two specs can follow the same template
+  // equally well. What must hold is that the dimensions which *do* measure
+  // the writing quality — Unambiguous, Verifiable, Scope Discipline — all
+  // separate the two.
+  const MUST_DISCRIMINATE = ['E1', 'E3', 'C1'];
+  for (const code of MUST_DISCRIMINATE) {
+    const g = good.dimensions.find((d) => d.code === code);
+    const b = badByCode.get(code);
+    assert.ok(
+      g.score > b.score,
+      `dimension ${code} (${g.name}) did not discriminate: good=${g.score} bad=${b.score}`
+    );
+  }
+});
+
+test('the careless spec scores badly on the dimensions that matter', () => {
+  const bad = quality(CARELESSLY_WRITTEN);
+  const byCode = new Map(bad.dimensions.map((d) => [d.code, d]));
+  assert.ok(byCode.get('E1').score < 40, `Unambiguous should be low, got ${byCode.get('E1').score}`);
+  assert.ok(byCode.get('E3').score < 40, `Verifiable should be low, got ${byCode.get('E3').score}`);
+});
+
+test('a spec with one id shape is not flagged as inconsistent', () => {
+  const r = quality(WELL_WRITTEN);
+  const c = r.criteria.find((x) => x.id === 'AC-1');
+  assert.ok(!failures(c).has('consistent.notation'));
+});
+
+test('a spec with mixed id shapes is flagged as inconsistent', () => {
+  const r = quality(
+    [
+      '# Spec',
+      '',
+      '## Acceptance Criteria',
+      '',
+      '- [ ] AC-1: The operator must revoke a session; the response returns 204',
+      '- [ ] REQ_2: The system must reject the request; the response returns 401',
+      '',
+    ].join('\n')
+  );
+  const c = r.criteria.find((x) => x.id === 'AC-1');
+  assert.ok(failures(c).has('consistent.notation'));
+});
+
+test('a single-document spec cannot fail the navigation check', () => {
+  const r = quality(WELL_WRITTEN);
+  const c = r.criteria.find((x) => x.id === 'AC-1');
+  assert.ok(!failures(c).has('comprehensible.navigation'));
+});
+
+test('a quantified limit counts as a quality constraint', () => {
+  const r = quality(WELL_WRITTEN);
+  const c = r.criteria.find((x) => x.id === 'AC-1');
+  assert.ok(!failures(c).has('complete.quality'));
+});
+
+test('a requirement and its outcome joined by a semicolon is one obligation', () => {
+  const r = quality(WELL_WRITTEN);
+  const c = r.criteria.find((x) => x.id === 'AC-1');
+  assert.ok(
+    !failures(c).has('singular.compound'),
+    'the recommended "requirement; outcome" form was flagged as compound'
+  );
+});
+
+test('two coordinated verbs are two obligations', () => {
+  const r = quality(
+    [
+      '# Spec',
+      '',
+      '## Acceptance Criteria',
+      '',
+      '- [ ] AC-1: The admin must export invoices as CSV and email them to the account owner',
+      '',
+    ].join('\n')
+  );
+  const c = r.criteria[0];
+  assert.ok(failures(c).has('singular.compound'));
+});
+
+test('a criterion naming one actor is not flagged as multi-property security', () => {
+  const r = quality(WELL_WRITTEN);
+  const c = r.criteria.find((x) => x.id === 'AC-1');
+  assert.ok(!failures(c).has('singular.security'));
+});
+
+test('an actor nobody enumerated is still recognised as a subject', () => {
+  const r = quality(
+    [
+      '# Spec',
+      '',
+      '## Acceptance Criteria',
+      '',
+      '- [ ] AC-1: The auditor must review the export log; the response lists the entries',
+      '',
+    ].join('\n')
+  );
+  const c = r.criteria[0];
+  assert.ok(!failures(c).has('comprehensible.context'));
+});
+
+test('planning artefacts are not counted as acceptance criteria', async () => {
+  const { parseSpec } = await import('../src/spec/parse.js');
+  const parsed = parseSpec(WELL_WRITTEN, { file: 'SPEC.md' });
+  const ids = parsed.criteria.map((c) => c.id);
+  assert.ok(!ids.includes('Task 1'), `task leaked into criteria: ${ids.join(', ')}`);
+  assert.deepEqual(ids, ['AC-1', 'AC-2']);
+});
+
+test('a criterion score is not dragged down by document-level defects', () => {
+  // Same criterion text; one spec has a scope section, the other does not.
+  const criterion = '- [ ] AC-1: The operator must revoke a session; the response returns 204 within 100 ms';
+  const withScope = quality(
+    ['# S', '', '## Scope', '', 'Revocation only.', '', '## Acceptance Criteria', '', criterion, ''].join('\n')
+  );
+  const withoutScope = quality(
+    ['# S', '', '## Acceptance Criteria', '', criterion, ''].join('\n')
+  );
+  const a = withScope.criteria[0].score;
+  const b = withoutScope.criteria[0].score;
+  assert.equal(a, b, `criterion score changed with the document: ${a} vs ${b}`);
+});
+
+test('a criterion score does not depend on how many criteria the spec has', () => {
+  const one = quality(
+    ['# S', '', '## Acceptance Criteria', '', '- [ ] AC-1: The operator must revoke a session; the response returns 204', ''].join('\n')
+  );
+  const many = quality(
+    [
+      '# S',
+      '',
+      '## Acceptance Criteria',
+      '',
+      ...Array.from(
+        { length: 8 },
+        (_, i) => `- [ ] AC-${i + 1}: The operator must revoke a session; the response returns 204`
+      ),
+      '',
+    ].join('\n')
+  );
+  assert.equal(one.criteria[0].score, many.criteria[0].score);
+});
+
+// ---------------------------------------------------------------------------
 // Parsing — a criterion that wraps onto the next line keeps its whole text
 // ---------------------------------------------------------------------------
 

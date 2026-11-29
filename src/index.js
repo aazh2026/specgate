@@ -105,6 +105,7 @@ export function runQuality(options) {
     specs: specs.map(({ file, criteria, headings }) => ({ file, criteria, headings })),
     criteria: result.criteria,
     dimensions: result.dimensions,
+    documentFindings: result.documentFindings,
     summary: result.summary,
     context: result.context,
   };
