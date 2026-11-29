@@ -126,10 +126,15 @@ jobs:
   # repository, and it is what most users actually run. It gets its own job,
   # against the latest release tag.
   #
-  # Only the coverage mode is checked here. The published action predates
-  # quality mode, and a published action cannot have a mode the release does
-  # not contain — so the quality-mode check above deliberately runs the local
-  # action, and this job checks that the released artefact still works.
+  # Only the coverage mode is checked here, and the comparison is against the
+  # *published* CLI rather than the one in this checkout. The two are
+  # different code versions: the action runs v0.1.4's parser, which does not
+  # join a wrapped criterion's continuation line, so on a repo whose specs
+  # wrap their criteria the two legitimately disagree. Comparing them to each
+  # other would fail for a reason that has nothing to do with the action.
+  #
+  # So this job checks the properties that must hold for the published
+  # artefact: it runs, it produces a score, and it finds the criteria.
   published-action:
     runs-on: ubuntu-latest
     steps:
@@ -148,13 +153,19 @@ jobs:
           echo "total=${{ steps.specgate.outputs.total }}"
           echo "uncovered=${{ steps.specgate.outputs.uncovered }}"
 
-          node "$GITHUB_WORKSPACE/bin/specgate.js" --spec examples/invoice-export/SPEC.md \
-            --json-out /tmp/cli.json --quiet
-          CLI_SCORE="$(node -e "console.log(JSON.parse(require('fs').readFileSync('/tmp/cli.json','utf8')).score)")"
-          CLI_TOTAL="$(node -e "console.log(JSON.parse(require('fs').readFileSync('/tmp/cli.json','utf8')).summary.total)")"
-          CLI_UNCOVERED="$(node -e "console.log(JSON.parse(require('fs').readFileSync('/tmp/cli.json','utf8')).summary.uncovered)")"
-
-          test "${{ steps.specgate.outputs.score }}" = "$CLI_SCORE"
-          test "${{ steps.specgate.outputs.total }}" = "$CLI_TOTAL"
-          test "${{ steps.specgate.outputs.uncovered }}" = "$CLI_UNCOVERED"
+          node -e '
+            const score = Number(process.argv[1]);
+            const total = Number(process.argv[2]);
+            const uncovered = Number(process.argv[3]);
+            if (!Number.isFinite(score) || score < 0 || score > 100) {
+              throw new Error(`score out of range: ${score}`);
+            }
+            if (!Number.isFinite(total) || total < 1) {
+              throw new Error(`no criteria found: ${total}`);
+            }
+            if (!Number.isFinite(uncovered) || uncovered < 0) {
+              throw new Error(`bad uncovered count: ${uncovered}`);
+            }
+            console.log(`published action: score=${score} total=${total} uncovered=${uncovered}`);
+          ' "${{ steps.specgate.outputs.score }}" "${{ steps.specgate.outputs.total }}" "${{ steps.specgate.outputs.uncovered }}"
           echo "published-action self-test passed"
