@@ -1,6 +1,6 @@
 {
   "name": "specgate",
-  "version": "0.1.7",
+  "version": "0.1.8",
   "description": "Requirement coverage for your codebase, plus spec-quality scoring against the EPIC framework. Deterministic, no LLM at runtime.",
   "type": "module",
   "bin": {

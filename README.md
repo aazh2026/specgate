@@ -1,6 +1,6 @@
 # specgate
 
-**Requirement coverage for your codebase. Like test coverage, but for acceptance criteria.**
+**Requirement coverage for your codebase — and a quality score for your spec.**
 
 [![CI](https://github.com/aazh2026/specgate/actions/workflows/ci.yml/badge.svg)](https://github.com/aazh2026/specgate/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
@@ -16,7 +16,7 @@ score. Every time.
 ![specgate demo](assets/demo.gif)
 
 ```bash
-npx --yes --package=https://github.com/aazh2026/specgate/releases/download/v0.1.7/specgate-0.1.7.tgz specgate
+npx --yes --package=https://github.com/aazh2026/specgate/releases/download/v0.1.8/specgate-0.1.8.tgz specgate
 ```
 
 ```
@@ -69,6 +69,27 @@ happens.
 | framework | evidence tiers | EPIC — 10 dimensions, 40 practices |
 | output | one score + gaps | one score per dimension + prioritised fixes |
 
+```
+  Spec quality: 73%  (7 criteria)
+
+  Dimension                                        Score
+  ------------------------------------------------------------
+  C2 Implementation-Planning Information           0% ░░░░░░░░░
+  P2 Complete                                     44% ████░░░░░░
+  P1 Dependency Control                           56% ██████░░░
+  E3 Verifiable                                   72% ███████░░░
+  E1 Unambiguous                                  77% ████████░░
+  E2 Singular                                     95% █████████░
+  I1 Conforming                                  100% ██████████
+  I2 Consistent                                  100% ██████████
+  I3 Comprehensible                              100% ██████████
+  C1 Scope Discipline                            100% ██████████
+```
+
+The quality mode never reads your code, and it never reports a number for
+something it could not check: the practices that need a human are listed as
+such.
+
 ## Install
 
 ```bash
@@ -85,7 +106,7 @@ npx --yes github:aazh2026/specgate
 brew install aazh2026/specgate/specgate
 
 # or as a container image (no local Node needed)
-docker run --rm -v "$PWD:/workspace" -w /workspace ghcr.io/aazh2026/specgate:0.1.7
+docker run --rm -v "$PWD:/workspace" -w /workspace ghcr.io/aazh2026/specgate:0.1.8
 
 # or clone and run it directly
 git clone https://github.com/aazh2026/specgate
@@ -140,7 +161,7 @@ This is a fallback for people who already have a GitHub token — npmjs
 If your project has no written spec yet, scaffold one:
 
 ```bash
-npx --yes --package=https://github.com/aazh2026/specgate/releases/download/v0.1.7/specgate-0.1.7.tgz specgate init
+npx --yes --package=https://github.com/aazh2026/specgate/releases/download/v0.1.8/specgate-0.1.8.tgz specgate init
 ```
 
 That writes a starter `SPEC.md` with the acceptance criteria already structured,
@@ -150,7 +171,7 @@ plus a `.github/workflows/requirements.yml` CI gate. It detects your stack
 Then edit the criteria, tag your tests, and scan:
 
 ```bash
-npx --yes --package=https://github.com/aazh2026/specgate/releases/download/v0.1.7/specgate-0.1.7.tgz specgate
+npx --yes --package=https://github.com/aazh2026/specgate/releases/download/v0.1.8/specgate-0.1.8.tgz specgate
 ```
 
 ## Usage
@@ -242,24 +263,22 @@ something else entirely. Only an explicit tag is worth full credit.
 
 ## Spec quality mode (`--mode quality`)
 
-Coverage answers *"is this requirement implemented?"* It cannot answer *"is
-this spec written well enough to act on?"* — and with an AI agent on the
-other end, that is the question that matters. An agent cannot ask you what
-"the export should be fast" means. It will decide for you.
+This mode scores the specification itself, against the EPIC framework. It does
+not read your code.
 
 ```bash
 specgate --mode quality
 ```
 
 ```
-  Spec quality: 68%  (7 criteria)
+  Spec quality: 73%  (7 criteria)
 
   Dimension                                        Score
   ------------------------------------------------------------
   C2 Implementation-Planning Information           0% ░░░░░░░░░
-  E3 Verifiable                                   40% ████░░░░░░
   P2 Complete                                     44% ████░░░░░░
   P1 Dependency Control                           56% ██████░░░
+  E3 Verifiable                                   72% ███████░░░
   E1 Unambiguous                                  77% ████████░░
   E2 Singular                                     95% █████████░
   I1 Conforming                                  100% ██████████
@@ -267,7 +286,7 @@ specgate --mode quality
   I3 Comprehensible                              100% ██████████
   C1 Scope Discipline                            100% ██████████
 
-  Defects: 6 error, 24 warning, 11 info
+  Defects: 1 error, 15 warning, 18 info
 
   Spec-level findings (affect the whole spec):
     · dependency.traced          Dependencies are not connected to the requirements
@@ -275,7 +294,7 @@ specgate --mode quality
 
   Criterion                            Score  Issue
   --------------------------------------------------------------------------------------------
-  AC-6                            64%  ✗ No stated outcome. Say what is true when this is done
+  AC-6                            65%  ✗ No stated outcome. Say what is true when this is done
                                  The admin must be able to schedule a recurring monthly export
 
   Fix first (most frequent practice failures):
@@ -356,7 +375,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: aazh2026/specgate@v0.1.7
+      - uses: aazh2026/specgate@v0.1.8
         with:
           min: 80
           fail-uncovered: true
@@ -366,7 +385,7 @@ The action exposes the score as an output:
 
 ```yaml
       - id: specgate
-        uses: aazh2026/specgate@v0.1.7
+        uses: aazh2026/specgate@v0.1.8
       - run: echo "Coverage was ${{ steps.specgate.outputs.score }}%"
 ```
 
@@ -390,7 +409,7 @@ The quality gate answers a different question, and is usually the more useful
 one on a spec-driven project:
 
 ```yaml
-      - uses: aazh2026/specgate@v0.1.7
+      - uses: aazh2026/specgate@v0.1.8
         with:
           mode: quality
           min: 70
@@ -424,7 +443,7 @@ For GitHub code scanning, upload the SARIF report:
 Or let the action do it:
 
 ```yaml
-      - uses: aazh2026/specgate@v0.1.7
+      - uses: aazh2026/specgate@v0.1.8
         with:
           sarif: specgate.sarif
       - uses: github/codeql-action/upload-sarif@v3
