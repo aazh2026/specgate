@@ -53,6 +53,25 @@ function splitSentences(text) {
 }
 
 /**
+ * Count the independent clauses a statement makes.
+ *
+ * Commas and coordinated verbs separate outcomes; a semicolon joins a
+ * requirement to its outcome, and does not.
+ */
+function countClauses(text) {
+  let count = 0;
+  for (const s of splitSentences(text)) {
+    const clauses = s.split(/,/).filter((x) => x.trim()).length;
+    count += clauses;
+    const coordinated = s.match(
+      /\b(?:and|or|plus|as well as)\b\s+(?:also\s+)?\b(?:is|are|be|returns?|sends?|writes?|creates?|emails?|logs?|records?|notifies?|deletes?|updates?|stores?|emits?|renders?|displays?|shows?|[a-z]{3,}ed)\b/gi
+    );
+    if (coordinated) count += coordinated.length;
+  }
+  return count;
+}
+
+/**
  * Count independent obligations stated in one criterion.
  *
  * Splitting on every "and" would be wrong: "CSV and PDF" is one obligation
@@ -376,12 +395,19 @@ export const CHECKS = {
     run(c) {
       const isScenario = /\bgiven\b/i.test(c.text) && /\b(?:when|then)\b/i.test(c.text);
       if (!isScenario) return { pass: true, message: 'Not a scenario criterion.' };
-      const steps = splitSentences(c.text).length;
-      return steps <= 1
+      // A scenario states one outcome. The way to tell is the number of
+      // outcomes it asserts, not the number of sentences it has — a
+      // Given/When/Then line is one sentence and one outcome, and a scenario
+      // that also says "and is emailed and is logged" states three.
+      //
+      // The previous version counted sentences, so it never fired on a
+      // real scenario and never fired on a bad one either.
+      const outcomes = countClauses(c.text);
+      return outcomes <= 1
         ? { pass: true, message: 'Scenario has one outcome.' }
         : {
             pass: false,
-            message: 'Scenario stacks multiple outcomes. One scenario, one outcome.',
+            message: `Scenario states ${outcomes} outcomes. One scenario, one outcome.`,
           };
     },
   },
