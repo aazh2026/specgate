@@ -370,6 +370,37 @@ The action exposes the score as an output:
       - run: echo "Coverage was ${{ steps.specgate.outputs.score }}%"
 ```
 
+### Action inputs
+
+| Input | Default | Meaning |
+|---|---|---|
+| `mode` | `coverage` | `coverage` or `quality` |
+| `min` | `0` | Fail if the score is below this. `0` disables the gate. |
+| `fail-uncovered` | `false` | Fail if any criterion has no evidence (coverage) |
+| `fail-untested` | `false` | Fail if any criterion is untested (coverage) |
+| `fail-error` | `false` | Fail if any error-severity defect is found (quality) |
+| `spec` | `''` | Spec file. Empty means auto-discover. |
+| `sarif` | `''` | Where to write the SARIF report |
+
+Outputs: `score`, `total`, `uncovered`, `errors`.
+
+### Gating the spec quality
+
+The quality gate answers a different question, and is usually the more useful
+one on a spec-driven project:
+
+```yaml
+      - uses: aazh2026/specgate@v0.1.7
+        with:
+          mode: quality
+          min: 70
+          fail-error: true
+```
+
+`min` gates the overall score; `fail-error` fails the build on any
+error-severity finding, which is the finding class that means "a reader or
+an agent cannot rely on this requirement".
+
 Or run the CLI directly:
 
 ```yaml
@@ -553,6 +584,13 @@ Issues and pull requests are welcome. Run the tests with:
 ```bash
 npm test
 ```
+
+If you touch `action.yml`, `test/action.test.js` checks that every input is
+actually wired through to the CLI — the action had no tests at all for a
+while, and drifted out of sync with the CLI without anything noticing.
+
+See [RELEASING.md](RELEASING.md) for the release process and the one-time
+registry setups that are still outstanding.
 
 ## License
 
