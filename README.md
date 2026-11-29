@@ -550,6 +550,12 @@ because of them** — it scores the spec instead of guessing at the code.
   coordinated verb; `comprehensible.context` decides whether a subject is
   named by looking for a noun phrase before a modal. Both are stable under
   rewording, which is what matters, but neither is a proof.
+- **Most of the framework is about the document, not the wording.** Of the 42
+  checks, 23 judge the document as a whole ("does this spec have a scope
+  section?") and 19 judge an individual requirement. The document-level
+  findings are reported once, against the spec, and are not charged to every
+  criterion — so a criterion's score is the same whether the spec has one
+  requirement or fifty.
 
 ### A note on how this mode was built
 
@@ -570,12 +576,29 @@ test suite written alongside the code will never catch:
   putting them in the denominator.
 - Document-level findings ("the spec has no scope section") were charged to
   **every criterion**, so one missing section counted once per requirement.
+- Three checks matched a fixed list of verb forms, and the list held the
+  **active voice**. A requirement in the passive voice — which
+  ISO/IEC/IEEE 29148 recommends, because it puts the behaviour rather than
+  the implementer in the subject position — was reported as stating no
+  outcome and as having no modality. Following the standard cost eight
+  points.
 
-The tests that now exist for these are in `test/quality.test.js`: a
-well-written spec must beat a careless one by a wide margin, and a
-criterion's score must not move when the document around it changes. The
-"bad" spec used in those tests is the one from the coverage engine's own
-probes, so the two modes are held to the same standard.
+Two further checks could never fire at all, and were inflating the score by
+contributing to it without measuring anything.
+
+The guards against this class of bug are in `test/quality.test.js` and
+`test/checks.test.js`:
+
+- a well-written spec must beat a careless one by a wide margin;
+- the criteria-level dimensions must discriminate between them;
+- a criterion's score must not move when the document around it changes;
+- the active and passive voice of one requirement must score identically;
+- and **every one of the 42 checks must fire on text that genuinely violates
+  it**, which is recorded per check and fails the build when a new check is
+  added without an example.
+
+The "bad" spec used in those tests is the one from the coverage engine's own
+probes, so both modes are held to the same standard.
 
 ## Contributing
 
