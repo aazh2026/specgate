@@ -15,8 +15,8 @@ import path from 'node:path';
 
 import { runSpecgate } from '../src/index.js';
 
-function repo(files) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'specgate-probe-'));
+function repo(files, tmpBase) {
+  const root = fs.mkdtempSync(path.join(tmpBase || os.tmpdir(), 'specgate-probe-'));
   for (const [rel, content] of Object.entries(files)) {
     const abs = path.join(root, rel);
     fs.mkdirSync(path.dirname(abs), { recursive: true });
@@ -25,16 +25,26 @@ function repo(files) {
   return root;
 }
 
-/** Run specgate on a synthetic repo and return the first criterion. */
-function run(files, specFile = 'SPEC.md') {
-  const root = repo(files);
-  const report = runSpecgate({ root, specFiles: [specFile] });
-  const c = report.criteria[0];
-  return {
-    status: c ? c.status : 'none',
-    score: report.summary.score,
-    evidence: c && c.evidence ? c.evidence.file : null,
-  };
+/**
+ * Run specgate on a synthetic repo and return the first criterion.
+ *
+ * The fixture repo is disposable, so it is removed again. Leaving it behind
+ * leaked one directory per probe on every run: 473 of them, 356 MB, in TMPDIR.
+ */
+function run(files, specFile = 'SPEC.md', tmpBase) {
+  const root = repo(files, tmpBase);
+  // AC-2: a probe never leaves its temporary repository behind
+  try {
+    const report = runSpecgate({ root, specFiles: [specFile] });
+    const c = report.criteria[0];
+    return {
+      status: c ? c.status : 'none',
+      score: report.summary.score,
+      evidence: c && c.evidence ? c.evidence.file : null,
+    };
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
 }
 
 const CSV_IMPL =
