@@ -16,7 +16,7 @@ score. Every time.
 ![specgate demo](assets/demo.gif)
 
 ```bash
-npx --yes --package=https://github.com/aazh2026/specgate/releases/download/v0.1.8/specgate-0.1.8.tgz specgate
+npx --yes --package=https://github.com/aazh2026/specgate/releases/download/v0.1.9/specgate-0.1.9.tgz specgate
 ```
 
 ```
@@ -106,7 +106,7 @@ npx --yes github:aazh2026/specgate
 brew install aazh2026/specgate/specgate
 
 # or as a container image (no local Node needed)
-docker run --rm -v "$PWD:/workspace" -w /workspace ghcr.io/aazh2026/specgate:0.1.8
+docker run --rm -v "$PWD:/workspace" -w /workspace ghcr.io/aazh2026/specgate:0.1.9
 
 # or clone and run it directly
 git clone https://github.com/aazh2026/specgate
@@ -161,7 +161,7 @@ This is a fallback for people who already have a GitHub token — npmjs
 If your project has no written spec yet, scaffold one:
 
 ```bash
-npx --yes --package=https://github.com/aazh2026/specgate/releases/download/v0.1.8/specgate-0.1.8.tgz specgate init
+npx --yes --package=https://github.com/aazh2026/specgate/releases/download/v0.1.9/specgate-0.1.9.tgz specgate init
 ```
 
 That writes a starter `SPEC.md` with the acceptance criteria already structured,
@@ -171,7 +171,7 @@ plus a `.github/workflows/requirements.yml` CI gate. It detects your stack
 Then edit the criteria, tag your tests, and scan:
 
 ```bash
-npx --yes --package=https://github.com/aazh2026/specgate/releases/download/v0.1.8/specgate-0.1.8.tgz specgate
+npx --yes --package=https://github.com/aazh2026/specgate/releases/download/v0.1.9/specgate-0.1.9.tgz specgate
 ```
 
 ## Usage
@@ -375,7 +375,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: aazh2026/specgate@v0.1.8
+      - uses: aazh2026/specgate@v0.1.9
         with:
           min: 80
           fail-uncovered: true
@@ -385,7 +385,7 @@ The action exposes the score as an output:
 
 ```yaml
       - id: specgate
-        uses: aazh2026/specgate@v0.1.8
+        uses: aazh2026/specgate@v0.1.9
       - run: echo "Coverage was ${{ steps.specgate.outputs.score }}%"
 ```
 
@@ -409,7 +409,7 @@ The quality gate answers a different question, and is usually the more useful
 one on a spec-driven project:
 
 ```yaml
-      - uses: aazh2026/specgate@v0.1.8
+      - uses: aazh2026/specgate@v0.1.9
         with:
           mode: quality
           min: 70
@@ -443,7 +443,7 @@ For GitHub code scanning, upload the SARIF report:
 Or let the action do it:
 
 ```yaml
-      - uses: aazh2026/specgate@v0.1.8
+      - uses: aazh2026/specgate@v0.1.9
         with:
           sarif: specgate.sarif
       - uses: github/codeql-action/upload-sarif@v3
