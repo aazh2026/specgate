@@ -145,7 +145,7 @@ jobs:
         # The last *published* tag. This must not point at a tag that does not
         # exist yet, or the job fails to resolve the action before the release
         # is made.
-        uses: aazh2026/specgate@v0.1.9
+        uses: aazh2026/specgate@v0.2.0
         with:
           min: 0
           spec: examples/invoice-export/SPEC.md
