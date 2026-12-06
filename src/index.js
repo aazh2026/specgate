@@ -13,6 +13,7 @@ import { parseFeature } from './spec/gherkin.js';
 import { collectCodeFiles, findSpecFiles } from './walk.js';
 import { readPathAliases } from './aliases.js';
 import { indexFiles, matchCriterion } from './matcher.js';
+import { specScope } from './scope.js';
 import { computeScore } from './report.js';
 import { scoreSpec } from './quality/score.js';
 
@@ -29,27 +30,6 @@ function readVersion() {
 }
 
 export const VERSION = readVersion();
-
-/**
- * The scope a criterion id belongs to.
- *
- * Ids are unique inside a project, not inside a file: a `SPEC.md` at the
- * project root and a `features/export.feature` describe the same project, so
- * `@AC-1` in both is one requirement. But two different projects — two
- * example directories in this repo, say — each have their own `AC-1`.
- *
- * The scope is therefore the spec file's directory, with a trailing
- * `features/` (or `spec/`) stripped so a feature file and a root spec land in
- * the same scope.
- */
-function specScope(file) {
-  const dir = String(file).split('/').slice(0, -1).join('/');
-  const parts = dir.split('/').filter(Boolean);
-  if (parts.length && (parts[parts.length - 1] === 'features' || parts[parts.length - 1] === 'spec')) {
-    parts.pop();
-  }
-  return parts.join('/') || '.';
-}
 
 /**
  * @param {{root: string, specFiles?: string[], scope?: string}} options

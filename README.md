@@ -16,7 +16,7 @@ score. Every time.
 ![specgate demo](assets/demo.gif)
 
 ```bash
-npx --yes --package=https://github.com/aazh2026/specgate/releases/download/v0.1.9/specgate-0.1.9.tgz specgate
+npx --yes --package=https://github.com/aazh2026/specgate/releases/download/v0.2.0/specgate-0.2.0.tgz specgate
 ```
 
 ```
@@ -106,7 +106,7 @@ npx --yes github:aazh2026/specgate
 brew install aazh2026/specgate/specgate
 
 # or as a container image (no local Node needed)
-docker run --rm -v "$PWD:/workspace" -w /workspace ghcr.io/aazh2026/specgate:0.1.9
+docker run --rm -v "$PWD:/workspace" -w /workspace ghcr.io/aazh2026/specgate:0.2.0
 
 # or clone and run it directly
 git clone https://github.com/aazh2026/specgate
@@ -161,7 +161,7 @@ This is a fallback for people who already have a GitHub token — npmjs
 If your project has no written spec yet, scaffold one:
 
 ```bash
-npx --yes --package=https://github.com/aazh2026/specgate/releases/download/v0.1.9/specgate-0.1.9.tgz specgate init
+npx --yes --package=https://github.com/aazh2026/specgate/releases/download/v0.2.0/specgate-0.2.0.tgz specgate init
 ```
 
 That writes a starter `SPEC.md` with the acceptance criteria already structured,
@@ -171,7 +171,7 @@ plus a `.github/workflows/requirements.yml` CI gate. It detects your stack
 Then edit the criteria, tag your tests, and scan:
 
 ```bash
-npx --yes --package=https://github.com/aazh2026/specgate/releases/download/v0.1.9/specgate-0.1.9.tgz specgate
+npx --yes --package=https://github.com/aazh2026/specgate/releases/download/v0.2.0/specgate-0.2.0.tgz specgate
 ```
 
 ## Usage
@@ -250,6 +250,30 @@ criterion written in English prose can match code written in camelCase.
 | `named` | `inferred` | A test name matches the criterion's distinctive words. A hint, not a guarantee. |
 | `text` | `untested` | Only implementation code matched. Nothing pins the behaviour down. |
 | — | `uncovered` | No evidence anywhere. |
+
+Three rules decide whether a file may be evidence at all. All three can only
+*remove* evidence, never add it — a rule that made a match easier would put
+false positives into the number people make decisions with.
+
+- **The output format has to be the one the requirement names.** "Export
+  invoices as PDF" is not implemented by a function called
+  `exportInvoicesAsCsv`, however many words the two share. A file that names
+  another format and never names the required one is not evidence. The list
+  of formats is short and on purpose (`FORMAT_TERMS` in `src/matcher.js`):
+  `json`, `html` and `xml` turn up in ordinary source all the time, so
+  treating them as exclusive would throw away good evidence. A criterion that
+  names no format, or names two ("as CSV or PDF"), is never blocked.
+- **An explicit tag is taken at face value.** The format rule does not
+  overrule a developer's own `// AC-1`.
+- **Evidence has to live in the same project as the spec.** In a monorepo,
+  `apps/web/SPEC.md` and `apps/api` are two projects with two different
+  `AC-1`s — the tool already counts them as different requirements, so the
+  code of one must not stand in for the requirement of the other. A project
+  that holds no code of its own (`docs/SPEC.md` next to `src/`) still sees
+  the whole repository.
+
+Words are compared in the singular, so a requirement written as "lists
+invoices" matches `listInvoices`.
 
 **4. Score.** Evidence tiers are weighted, because they are not equally
 trustworthy:
@@ -375,7 +399,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: aazh2026/specgate@v0.1.9
+      - uses: aazh2026/specgate@v0.2.0
         with:
           min: 80
           fail-uncovered: true
@@ -385,7 +409,7 @@ The action exposes the score as an output:
 
 ```yaml
       - id: specgate
-        uses: aazh2026/specgate@v0.1.9
+        uses: aazh2026/specgate@v0.2.0
       - run: echo "Coverage was ${{ steps.specgate.outputs.score }}%"
 ```
 
@@ -409,7 +433,7 @@ The quality gate answers a different question, and is usually the more useful
 one on a spec-driven project:
 
 ```yaml
-      - uses: aazh2026/specgate@v0.1.9
+      - uses: aazh2026/specgate@v0.2.0
         with:
           mode: quality
           min: 70
@@ -443,7 +467,7 @@ For GitHub code scanning, upload the SARIF report:
 Or let the action do it:
 
 ```yaml
-      - uses: aazh2026/specgate@v0.1.9
+      - uses: aazh2026/specgate@v0.2.0
         with:
           sarif: specgate.sarif
       - uses: github/codeql-action/upload-sarif@v3
@@ -542,16 +566,26 @@ that a criterion's distinctive words identify the code that implements it,
 and that assumption breaks down in ways the tool's own probes documented:
 
 - The match score depends on **how many words you wrote**, because the
-  denominator is the criterion's term count. Wording that adds no meaning can
-  drop the score.
+  denominator is the criterion's term count. A requirement that adds a
+  condition lowers the score of the whole requirement, even when the code
+  implements the part it had before.
 - A tagged marker is trusted without inspecting its context, so a stray
   `AC-1` in a changelog reads as full coverage.
 - Tokenisation does not segment Chinese, so a Chinese criterion matches
   nothing.
+- Two requirements that mean the same thing in different words ("billing" and
+  "invoice") do not match each other.
 
 The [`FINDINGS.md`](FINDINGS.md) file records the probes that demonstrate
 these, and `scripts/probes.mjs` reproduces them. **Quality mode was built
 because of them** — it scores the spec instead of guessing at the code.
+
+Three of the eight probes have since been closed from the other side, by
+making the matcher refuse evidence it should not have accepted: a CSV
+exporter no longer covers a PDF requirement, a monorepo's app no longer
+covers its neighbour's requirement, and a longer wording no longer flips
+the verdict. The tag collision, Chinese tokenisation and synonym probes are
+still open, and they are the reason the limits above are still here.
 
 ### Quality mode, specifically
 
